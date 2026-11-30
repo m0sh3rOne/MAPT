@@ -182,6 +182,12 @@ class PackageService:
                     run_with = "c:\\windows\\system32\\cscript.exe"
                     if not run_with_args:
                         run_with_args = "//nologo"
+                elif ext.endswith(".zip"):
+                    run_with = "c:\\windows\\system32\\tar.exe"
+                    if not run_with_args:
+                        run_with_args = "-xf"
+                    if not package_args:
+                        package_args = "-C C:\\ProgramData\\MAPT\\extracted"
                 elif ext.endswith(".exe"):
                     pass
 

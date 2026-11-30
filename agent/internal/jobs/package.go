@@ -41,6 +41,79 @@ func expandWindowsEnv(targetPath string) string {
 	return result
 }
 
+// splitWindowsArgs découpe une ligne d'arguments en respectant les guillemets doubles.
+func splitWindowsArgs(input string) []string {
+	var args []string
+	var current strings.Builder
+	inQuotes := false
+
+	for i := 0; i < len(input); i++ {
+		c := input[i]
+		if c == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') && !inQuotes {
+			if current.Len() > 0 {
+				args = append(args, current.String())
+				current.Reset()
+			}
+			continue
+		}
+		current.WriteByte(c)
+	}
+	if current.Len() > 0 {
+		args = append(args, current.String())
+	}
+	return args
+}
+
+// ensureTarDestDirs détecte l'option -C / --directory dans les arguments de tar.exe,
+// résout les variables d'environnement Windows et crée le dossier cible avant l'extraction.
+func ensureTarDestDirs(args []string) error {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		var rawDir string
+		targetIdx := -1
+
+		if arg == "-C" || arg == "--directory" {
+			if i+1 < len(args) {
+				rawDir = args[i+1]
+				targetIdx = i + 1
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--directory=") {
+			rawDir = strings.TrimPrefix(arg, "--directory=")
+		} else if strings.HasPrefix(arg, "-C") && len(arg) > 2 {
+			rawDir = strings.TrimPrefix(arg, "-C")
+		}
+
+		rawDir = strings.TrimSpace(strings.Trim(rawDir, `"`))
+		if rawDir == "" {
+			continue
+		}
+
+		expandedDir := rawDir
+		if strings.Contains(rawDir, "%") {
+			expandedDir = expandWindowsEnv(rawDir)
+		}
+		expandedDir = filepath.Clean(expandedDir)
+
+		if targetIdx >= 0 {
+			args[targetIdx] = expandedDir
+		} else if strings.HasPrefix(arg, "--directory=") {
+			args[i] = "--directory=" + expandedDir
+		} else if strings.HasPrefix(arg, "-C") && len(arg) > 2 {
+			args[i] = "-C" + expandedDir
+		}
+
+		if err := os.MkdirAll(expandedDir, 0755); err != nil {
+			return fmt.Errorf("impossible de créer le dossier d'extraction %s : %w", expandedDir, err)
+		}
+	}
+	return nil
+}
+
 func ExecutePackage(
 	ctx context.Context,
 	downloader *download.Downloader,
@@ -133,16 +206,25 @@ func ExecutePackage(
 	var cmd *exec.Cmd
 
 	if strings.TrimSpace(runWith) != "" {
-		// Cas Snapin FOG : Run With (ex: msiexec.exe, cscript.exe, powershell.exe)
+		// Cas Snapin FOG : Run With (ex: msiexec.exe, cscript.exe, powershell.exe, tar.exe)
 		runWithExpanded := expandWindowsEnv(runWith)
 		var args []string
 
 		if strings.TrimSpace(runWithArgs) != "" {
-			args = append(args, strings.Fields(strings.TrimSpace(runWithArgs))...)
+			args = append(args, splitWindowsArgs(strings.TrimSpace(runWithArgs))...)
 		}
 		args = append(args, destPath)
 		if strings.TrimSpace(packageArgs) != "" {
-			args = append(args, strings.Fields(strings.TrimSpace(packageArgs))...)
+			args = append(args, splitWindowsArgs(strings.TrimSpace(packageArgs))...)
+		}
+
+		if strings.Contains(strings.ToLower(runWithExpanded), "tar.exe") || strings.EqualFold(filepath.Base(runWithExpanded), "tar") {
+			if err := ensureTarDestDirs(args); err != nil {
+				return &ExecutionResult{
+					ExitCode: 1,
+					Error:    err.Error(),
+				}, err
+			}
 		}
 
 		cmd = exec.Command(runWithExpanded, args...)
@@ -179,9 +261,26 @@ func ExecutePackage(
 		// Script Batch via cmd.exe /c
 		args := []string{"/c", destPath}
 		if strings.TrimSpace(packageArgs) != "" {
-			args = append(args, strings.Fields(strings.TrimSpace(packageArgs))...)
+			args = append(args, splitWindowsArgs(strings.TrimSpace(packageArgs))...)
 		}
 		cmd = exec.Command("cmd.exe", args...)
+	} else if ext == ".zip" {
+		// Archive ZIP : extraction automatique via tar.exe avec création préalable du dossier cible
+		defaultExtractDir := filepath.Join(resolvedDestDir, strings.TrimSuffix(filename, filepath.Ext(filename)))
+		var extraArgs []string
+		if strings.TrimSpace(packageArgs) != "" {
+			extraArgs = splitWindowsArgs(strings.TrimSpace(packageArgs))
+		} else {
+			extraArgs = []string{"-C", defaultExtractDir}
+		}
+		if err := ensureTarDestDirs(extraArgs); err != nil {
+			return &ExecutionResult{
+				ExitCode: 1,
+				Error:    err.Error(),
+			}, err
+		}
+		args := append([]string{"-xf", destPath}, extraArgs...)
+		cmd = exec.Command("tar.exe", args...)
 	} else {
 		// Exécutable binaire direct (.exe) : aucun argument forcé par défaut
 		var args []string

@@ -118,12 +118,12 @@ const PRESETS: Preset[] = [
     label: 'Archive (.zip)',
     extension: 'zip',
     icon: '🗜️',
-    runWith: '',
-    runWithArgs: '',
-    packageArgs: '',
+    runWith: 'c:\\windows\\system32\\tar.exe',
+    runWithArgs: '-xf',
+    packageArgs: '-C C:\\ProgramData\\MAPT\\extracted',
     runAsAdmin: true,
     destinationFolder: '%ProgramData%\\MAPT\\packages',
-    description: 'Archive compressée déployée et copiée sur les postes clients'
+    description: 'Archive ZIP extraite via tar.exe (dossier cible créé automatiquement)'
   },
 ];
 
@@ -1057,15 +1057,23 @@ export const Packages: React.FC = () => {
                   />
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                     <span className="text-[10px] text-slate-500 font-medium">Suggestions :</span>
-                    {[
-                      { label: 'Aucun (Standard)', val: '' },
-                      { label: '/S', val: '/S' },
-                      { label: '/silent', val: '/silent' },
-                      { label: '/verysilent', val: '/verysilent' },
-                      { label: '/quiet', val: '/quiet' },
-                      { label: '/qn /norestart', val: '/qn /norestart' },
-                      { label: '/install /quiet', val: '/install /quiet' }
-                    ].map((opt, idx) => (
+                    {(editPackageType === 'zip'
+                      ? [
+                          { label: '-C C:\\ProgramData\\MAPT\\extracted', val: '-C C:\\ProgramData\\MAPT\\extracted' },
+                          { label: '-C C:\\Drivers', val: '-C C:\\Drivers' },
+                          { label: '-C C:\\Temp', val: '-C C:\\Temp' },
+                          { label: '-C C:\\Tools', val: '-C C:\\Tools' }
+                        ]
+                      : [
+                          { label: 'Aucun (Standard)', val: '' },
+                          { label: '/S', val: '/S' },
+                          { label: '/silent', val: '/silent' },
+                          { label: '/verysilent', val: '/verysilent' },
+                          { label: '/quiet', val: '/quiet' },
+                          { label: '/qn /norestart', val: '/qn /norestart' },
+                          { label: '/install /quiet', val: '/install /quiet' }
+                        ]
+                    ).map((opt, idx) => (
                       <button
                         key={idx}
                         type="button"
@@ -1396,15 +1404,23 @@ export const Packages: React.FC = () => {
                   />
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                     <span className="text-[10px] text-slate-500 font-medium">Suggestions :</span>
-                    {[
-                      { label: 'Aucun (Standard)', val: '' },
-                      { label: '/S', val: '/S' },
-                      { label: '/silent', val: '/silent' },
-                      { label: '/verysilent', val: '/verysilent' },
-                      { label: '/quiet', val: '/quiet' },
-                      { label: '/qn /norestart', val: '/qn /norestart' },
-                      { label: '/install /quiet', val: '/install /quiet' }
-                    ].map((opt, idx) => (
+                    {(packageType === 'zip'
+                      ? [
+                          { label: '-C C:\\ProgramData\\MAPT\\extracted', val: '-C C:\\ProgramData\\MAPT\\extracted' },
+                          { label: '-C C:\\Drivers', val: '-C C:\\Drivers' },
+                          { label: '-C C:\\Temp', val: '-C C:\\Temp' },
+                          { label: '-C C:\\Tools', val: '-C C:\\Tools' }
+                        ]
+                      : [
+                          { label: 'Aucun (Standard)', val: '' },
+                          { label: '/S', val: '/S' },
+                          { label: '/silent', val: '/silent' },
+                          { label: '/verysilent', val: '/verysilent' },
+                          { label: '/quiet', val: '/quiet' },
+                          { label: '/qn /norestart', val: '/qn /norestart' },
+                          { label: '/install /quiet', val: '/install /quiet' }
+                        ]
+                    ).map((opt, idx) => (
                       <button
                         key={idx}
                         type="button"
@@ -1661,15 +1677,23 @@ export const Packages: React.FC = () => {
                   />
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                     <span className="text-[10px] text-slate-500 font-medium">Suggestions :</span>
-                    {[
-                      { label: 'Aucun (Standard)', val: '' },
-                      { label: '/S', val: '/S' },
-                      { label: '/silent', val: '/silent' },
-                      { label: '/verysilent', val: '/verysilent' },
-                      { label: '/quiet', val: '/quiet' },
-                      { label: '/qn /norestart', val: '/qn /norestart' },
-                      { label: '/install /quiet', val: '/install /quiet' }
-                    ].map((opt, idx) => (
+                    {(packageType === 'zip'
+                      ? [
+                          { label: '-C C:\\ProgramData\\MAPT\\extracted', val: '-C C:\\ProgramData\\MAPT\\extracted' },
+                          { label: '-C C:\\Drivers', val: '-C C:\\Drivers' },
+                          { label: '-C C:\\Temp', val: '-C C:\\Temp' },
+                          { label: '-C C:\\Tools', val: '-C C:\\Tools' }
+                        ]
+                      : [
+                          { label: 'Aucun (Standard)', val: '' },
+                          { label: '/S', val: '/S' },
+                          { label: '/silent', val: '/silent' },
+                          { label: '/verysilent', val: '/verysilent' },
+                          { label: '/quiet', val: '/quiet' },
+                          { label: '/qn /norestart', val: '/qn /norestart' },
+                          { label: '/install /quiet', val: '/install /quiet' }
+                        ]
+                    ).map((opt, idx) => (
                       <button
                         key={idx}
                         type="button"
