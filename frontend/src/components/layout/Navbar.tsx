@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import { api } from '../../services/api';
-import { Shield, User as UserIcon, LogOut, Activity, Download, Terminal, Copy, Check, X, Laptop, Zap, Sparkles, KeyRound, ChevronDown } from 'lucide-react';
+import { Download, Terminal, Copy, Check, X, Laptop, Zap, Sparkles } from 'lucide-react';
 import { ProfileModal } from '../profile/ProfileModal';
+import { Icon } from '../common/Icon';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [showAgentModal, setShowAgentModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [copiedAuto, setCopiedAuto] = useState(false);
@@ -95,48 +98,59 @@ export const Navbar: React.FC = () => {
 
   return (
     <>
-      <header className="h-16 bg-slate-900/90 backdrop-blur border-b border-slate-800 flex items-center justify-between px-6 sticky top-0 z-30">
+      <header className="h-14 bg-surface border-b border-line flex items-center justify-between px-5 sticky top-0 z-30">
         <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-2 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-3 py-1 rounded-full text-xs font-semibold">
-            <Activity className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
-            <span>Serveur Actif</span>
+          <div className="flex items-center space-x-2 border border-line bg-surface-alt px-2.5 py-1 text-[11px] font-mono text-ink-secondary">
+            <span className="w-2 h-2 bg-emerald-500 inline-block" />
+            <span className="uppercase tracking-wider">Serveur actif</span>
           </div>
         </div>
 
-        <div className="flex items-center space-x-4">
+        <div className="flex items-center space-x-2">
+          <button
+            onClick={toggleTheme}
+            className="flex items-center space-x-1.5 border border-line hover:border-line-strong bg-surface hover:bg-surface-alt text-ink-secondary hover:text-ink px-2.5 py-1.5 text-xs font-medium transition-colors"
+            title={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
+          >
+            <Icon name={theme === 'dark' ? 'light_mode' : 'dark_mode'} size={16} />
+            <span className="hidden sm:inline font-mono text-[11px] uppercase">
+              {theme === 'dark' ? 'Clair' : 'Sombre'}
+            </span>
+          </button>
+
           <button
             onClick={() => setShowAgentModal(true)}
-            className="flex items-center space-x-2 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 border border-emerald-500/40 hover:border-emerald-500/70 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition shadow-sm"
+            className="flex items-center space-x-1.5 border border-line-strong hover:border-accent bg-surface hover:bg-surface-alt text-ink px-3 py-1.5 text-xs font-medium transition-colors"
             title="Télécharger l'agent Windows et obtenir les commandes d'installation"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Déployer l'Agent Windows</span>
+            <Icon name="download" size={16} className="text-accent" />
+            <span>Déployer l'Agent</span>
           </button>
 
           <button
             onClick={() => setShowProfileModal(true)}
-            className="flex items-center space-x-3 bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 hover:border-emerald-500/40 rounded-xl px-3 py-1.5 transition text-left group"
+            className="flex items-center space-x-2.5 border border-line hover:border-line-strong bg-surface hover:bg-surface-alt px-2.5 py-1 transition-colors text-left"
             title="Gérer mon profil et changer mon mot de passe"
           >
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-sm group-hover:scale-105 transition">
+            <div className="w-6 h-6 bg-surface-alt border border-line-strong text-ink flex items-center justify-center font-mono font-bold text-xs">
               {user?.username?.charAt(0).toUpperCase() || 'A'}
             </div>
-            <div className="text-left pr-1">
-              <div className="text-sm font-semibold text-slate-200 group-hover:text-emerald-300 transition flex items-center space-x-1.5">
+            <div className="leading-tight pr-0.5">
+              <div className="text-xs font-semibold text-ink flex items-center space-x-1">
                 <span>{user?.username}</span>
-                <KeyRound className="w-3 h-3 text-slate-500 group-hover:text-emerald-400" />
+                <Icon name="key" size={13} className="text-ink-muted" />
               </div>
-              <div className="text-xs text-emerald-400 capitalize">{user?.role?.replace('_', ' ')}</div>
+              <div className="text-[10px] font-mono text-ink-muted uppercase">{user?.role?.replace('_', ' ')}</div>
             </div>
           </button>
 
           <button
             onClick={logout}
-            className="flex items-center space-x-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 px-3 py-2 rounded-xl transition text-sm font-medium"
+            className="flex items-center space-x-1.5 border border-line hover:border-rose-500/60 text-ink-secondary hover:text-rose-500 px-2.5 py-1.5 transition-colors text-xs font-medium"
             title="Déconnexion"
           >
-            <LogOut className="w-4 h-4" />
-            <span>Quitter</span>
+            <Icon name="logout" size={16} />
+            <span className="hidden sm:inline">Quitter</span>
           </button>
         </div>
       </header>

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
 import { api } from '../../services/api';
-import { ShieldCheck, Lock, User, AlertCircle, Loader2 } from 'lucide-react';
+import { Icon } from '../../components/common/Icon';
 
 export const Login: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -10,6 +11,7 @@ export const Login: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,57 +37,73 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 px-4 relative overflow-hidden">
-      {/* Background glow effects */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-screen flex items-center justify-center bg-canvas text-ink px-4 relative">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="absolute top-4 right-4 flex items-center space-x-1.5 border border-line bg-surface hover:bg-surface-alt text-ink-secondary hover:text-ink px-2.5 py-1.5 text-xs font-mono uppercase transition-colors"
+        title={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
+      >
+        <Icon name={theme === 'dark' ? 'light_mode' : 'dark_mode'} size={15} />
+        <span>{theme === 'dark' ? 'Clair' : 'Sombre'}</span>
+      </button>
 
-      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl shadow-emerald-500/5 relative z-10">
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 text-white mb-4">
-            <ShieldCheck className="w-9 h-9" />
+      <div className="w-full max-w-sm bg-surface border border-line p-7">
+        <div className="flex items-center space-x-3 pb-5 mb-6 border-b border-line">
+          <div className="w-10 h-10 bg-accent text-white flex items-center justify-center font-mono font-bold text-lg">
+            M
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-100 tracking-tight">MAPT Administration</h1>
-          <p className="text-sm text-slate-400 mt-1">Plateforme de déploiement et gestion de parc</p>
+          <div>
+            <h1 className="text-base font-bold text-ink tracking-wide font-mono">MAPT // CONSOLE</h1>
+            <p className="text-xs text-ink-muted mt-0.5">Administration &amp; Déploiement de Parc</p>
+          </div>
         </div>
 
         {error && (
-          <div className="mb-6 bg-rose-500/10 border border-rose-500/30 text-rose-400 px-4 py-3 rounded-xl text-sm flex items-center space-x-2.5">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <div className="mb-5 bg-rose-500/10 border border-rose-500/40 text-rose-500 px-3 py-2.5 text-xs flex items-center space-x-2">
+            <Icon name="error" size={16} />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-              Nom d'utilisateur
+            <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
+              Identifiant
             </label>
             <div className="relative">
-              <User className="w-5 h-5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Icon
+                name="person"
+                size={16}
+                className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
+              />
               <input
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
-                className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl pl-11 pr-4 py-2.5 text-sm text-slate-200 outline-none transition"
-                placeholder="ex: admin"
+                className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
+                placeholder="admin"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+            <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
               Mot de passe
             </label>
             <div className="relative">
-              <Lock className="w-5 h-5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Icon
+                name="lock"
+                size={16}
+                className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
+              />
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl pl-11 pr-4 py-2.5 text-sm text-slate-200 outline-none transition"
+                className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
                 placeholder="••••••••"
               />
             </div>
@@ -94,15 +112,22 @@ export const Login: React.FC = () => {
           <button
             type="submit"
             disabled={loading}
-            className="w-full mt-2 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-semibold py-3 px-4 rounded-xl shadow-lg shadow-emerald-600/20 transition duration-150 flex items-center justify-center space-x-2 disabled:opacity-50"
+            className="w-full mt-2 bg-accent hover:bg-accent-hover text-white font-semibold py-2.5 px-4 text-sm transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
           >
-            {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <span>Se connecter</span>}
+            {loading ? (
+              <span className="font-mono text-xs uppercase">Connexion...</span>
+            ) : (
+              <>
+                <Icon name="login" size={16} />
+                <span>Se connecter</span>
+              </>
+            )}
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-slate-800/80 text-center">
-          <p className="text-xs text-slate-500 font-medium">
-            &copy; {new Date().getFullYear()} Emmanuel POIRSON &bull; Tous droits r&eacute;serv&eacute;s
+        <div className="mt-6 pt-4 border-t border-line text-center">
+          <p className="text-[11px] font-mono text-ink-muted">
+            &copy; {new Date().getFullYear()} Emmanuel POIRSON
           </p>
         </div>
       </div>

@@ -2,27 +2,16 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../services/api';
 import { Link } from 'react-router-dom';
-import {
-  Monitor,
-  CheckCircle2,
-  XCircle,
-  Rocket,
-  Plus,
-  Package,
-  Code2,
-  ArrowRight,
-  Activity,
-  Layers
-} from 'lucide-react';
+import { Icon } from '../../components/common/Icon';
 
 export const Dashboard: React.FC = () => {
-  const { data: devices = [], isLoading: loadingDevices } = useQuery({
+  const { data: devices = [] } = useQuery({
     queryKey: ['devices'],
     queryFn: api.getDevices,
     refetchInterval: 10000,
   });
 
-  const { data: deployments = [], isLoading: loadingDeployments } = useQuery({
+  const { data: deployments = [] } = useQuery({
     queryKey: ['deployments'],
     queryFn: api.getDeployments,
     refetchInterval: 10000,
@@ -31,196 +20,273 @@ export const Dashboard: React.FC = () => {
   const totalDevices = devices.length;
   const onlineDevices = devices.filter((d) => d.is_online).length;
   const offlineDevices = totalDevices - onlineDevices;
+  const onlinePct = totalDevices > 0 ? Math.round((onlineDevices / totalDevices) * 100) : 0;
 
-  const activeDeployments = deployments.filter((d) => d.status === 'RUNNING' || d.status === 'PENDING').length;
+  const activeDeployments = deployments.filter(
+    (d) => d.status === 'RUNNING' || d.status === 'PENDING'
+  ).length;
   const totalCompleted = deployments.filter((d) => d.status === 'COMPLETED').length;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-line">
         <div>
-          <h1 className="text-2xl font-black text-slate-100 tracking-tight">Tableau de Bord</h1>
-          <p className="text-sm text-slate-400 mt-1">Supervision globale du parc informatique et état des déploiements</p>
+          <div className="text-[11px] font-mono uppercase tracking-widest text-ink-muted">
+            Supervision · Temps réel
+          </div>
+          <h1 className="text-xl font-bold text-ink tracking-tight mt-0.5">
+            Tableau de bord
+          </h1>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-2">
+          <Link
+            to="/devices"
+            className="flex items-center space-x-1.5 border border-line-strong bg-surface hover:bg-surface-alt text-ink text-xs font-medium px-3 py-2 transition-colors"
+          >
+            <Icon name="desktop_windows" size={16} className="text-ink-secondary" />
+            <span>Parc Machines</span>
+          </Link>
           <Link
             to="/deployments"
-            className="flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2.5 rounded-xl shadow-lg shadow-emerald-600/20 transition"
+            className="flex items-center space-x-1.5 bg-accent hover:bg-accent-hover text-white text-xs font-semibold px-3.5 py-2 transition-colors"
           >
-            <Plus className="w-4 h-4" />
+            <Icon name="add" size={16} />
             <span>Nouveau Déploiement</span>
           </Link>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {/* Total Machines */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Parc Total</span>
-            <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-              <Monitor className="w-5 h-5" />
-            </div>
+      {/* KPI Strip — Grille bordée unifiée */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-line bg-surface divide-y sm:divide-y-0 sm:divide-x divide-line">
+        {/* Parc Total */}
+        <div className="p-4">
+          <div className="flex items-center justify-between text-ink-muted">
+            <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">
+              Parc Total
+            </span>
+            <Icon name="desktop_windows" size={18} className="text-ink-muted" />
           </div>
-          <div className="mt-4 flex items-baseline space-x-2">
-            <span className="text-3xl font-extrabold text-slate-100">{totalDevices}</span>
-            <span className="text-xs text-slate-400">machines</span>
+          <div className="mt-3 flex items-baseline space-x-2">
+            <span className="text-3xl font-mono font-bold text-ink tabular-nums">
+              {totalDevices}
+            </span>
+            <span className="text-xs font-mono text-ink-muted">postes</span>
           </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center space-x-1.5">
-            <span>Enregistrées dans le système</span>
-          </div>
-        </div>
-
-        {/* Online Machines */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Machines En Ligne</span>
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4 flex items-baseline space-x-2">
-            <span className="text-3xl font-extrabold text-emerald-400">{onlineDevices}</span>
-            <span className="text-xs text-slate-400">actives</span>
-          </div>
-          <div className="mt-3 text-xs text-emerald-500 flex items-center space-x-1.5 font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
-            <span>Heartbeat reçu &lt; 90s</span>
+          <div className="mt-2 text-[11px] text-ink-muted font-mono">
+            Enregistrés dans le parc
           </div>
         </div>
 
-        {/* Offline Machines */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Hors Ligne</span>
-            <div className="w-9 h-9 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center">
-              <XCircle className="w-5 h-5" />
-            </div>
+        {/* En Ligne */}
+        <div className="p-4">
+          <div className="flex items-center justify-between text-ink-muted">
+            <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">
+              En Ligne
+            </span>
+            <Icon name="check_circle" size={18} className="text-emerald-600 dark:text-emerald-500" />
           </div>
-          <div className="mt-4 flex items-baseline space-x-2">
-            <span className="text-3xl font-extrabold text-rose-400">{offlineDevices}</span>
-            <span className="text-xs text-slate-400">inactives</span>
+          <div className="mt-3 flex items-baseline space-x-2">
+            <span className="text-3xl font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+              {onlineDevices}
+            </span>
+            <span className="text-xs font-mono text-ink-muted tabular-nums">
+              ({onlinePct}%)
+            </span>
           </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center space-x-1.5">
-            <span>En attente de connexion</span>
+          <div className="mt-2 text-[11px] text-ink-muted font-mono flex items-center space-x-1.5">
+            <span className="w-1.5 h-1.5 bg-emerald-500 inline-block" />
+            <span>Heartbeat &lt; 90s</span>
           </div>
         </div>
 
-        {/* Active Deployments */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Déploiements Actifs</span>
-            <div className="w-9 h-9 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center">
-              <Rocket className="w-5 h-5" />
-            </div>
+        {/* Hors Ligne */}
+        <div className="p-4">
+          <div className="flex items-center justify-between text-ink-muted">
+            <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">
+              Hors Ligne
+            </span>
+            <Icon name="cancel" size={18} className="text-rose-600 dark:text-rose-500" />
           </div>
-          <div className="mt-4 flex items-baseline space-x-2">
-            <span className="text-3xl font-extrabold text-purple-400">{activeDeployments}</span>
-            <span className="text-xs text-slate-400">en cours</span>
+          <div className="mt-3 flex items-baseline space-x-2">
+            <span className="text-3xl font-mono font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+              {offlineDevices}
+            </span>
+            <span className="text-xs font-mono text-ink-muted">inactifs</span>
           </div>
-          <div className="mt-3 text-xs text-slate-500 flex items-center space-x-1.5">
-            <span>{totalCompleted} terminés</span>
+          <div className="mt-2 text-[11px] text-ink-muted font-mono">
+            En attente de reconnexion
+          </div>
+        </div>
+
+        {/* Déploiements Actifs */}
+        <div className="p-4">
+          <div className="flex items-center justify-between text-ink-muted">
+            <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">
+              Déploiements Actifs
+            </span>
+            <Icon name="deployed_code_update" size={18} className="text-ink-muted" />
+          </div>
+          <div className="mt-3 flex items-baseline space-x-2">
+            <span className="text-3xl font-mono font-bold text-ink tabular-nums">
+              {activeDeployments}
+            </span>
+            <span className="text-xs font-mono text-ink-muted">en cours</span>
+          </div>
+          <div className="mt-2 text-[11px] text-ink-muted font-mono tabular-nums">
+            {totalCompleted} terminé(s) au total
           </div>
         </div>
       </div>
 
-      {/* Grid: Recent Devices & Recent Deployments */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Recent Devices */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center space-x-2.5">
-              <Monitor className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-base font-bold text-slate-100">Machines du Parc</h2>
+      {/* Barre de disponibilité brute */}
+      <div className="border border-line bg-surface px-4 py-3">
+        <div className="flex items-center justify-between text-[11px] font-mono mb-2">
+          <span className="uppercase tracking-wider text-ink-secondary font-semibold">
+            Disponibilité du parc
+          </span>
+          <span className="text-ink tabular-nums">
+            {onlineDevices} / {totalDevices} en ligne ({onlinePct}%)
+          </span>
+        </div>
+        <div className="w-full h-2 bg-surface-alt overflow-hidden flex border border-line">
+          <div
+            className="h-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
+            style={{ width: `${onlinePct}%` }}
+          />
+          <div
+            className="h-full bg-rose-600/70 dark:bg-rose-500/50 transition-all duration-300"
+            style={{ width: `${totalDevices > 0 ? 100 - onlinePct : 0}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Deux panneaux tabulaires : Machines & Déploiements */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Machines du Parc */}
+        <div className="border border-line bg-surface flex flex-col">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-surface-alt border-b border-line">
+            <div className="flex items-center space-x-2">
+              <Icon name="desktop_windows" size={16} className="text-accent" />
+              <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                Machines du Parc
+              </h2>
+              <span className="text-[11px] font-mono text-ink-muted tabular-nums">
+                ({totalDevices})
+              </span>
             </div>
-            <Link to="/devices" className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center space-x-1">
+            <Link
+              to="/devices"
+              className="text-[11px] font-mono uppercase tracking-wider text-accent hover:underline flex items-center space-x-1"
+            >
               <span>Voir tout</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <Icon name="arrow_forward" size={14} />
             </Link>
           </div>
 
-          <div className="space-y-3">
-            {devices.slice(0, 5).map((device) => (
+          <div className="divide-y divide-line">
+            {devices.slice(0, 8).map((device) => (
               <Link
                 key={device.id}
                 to={`/devices/${device.id}`}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/60 border border-slate-800/80 transition"
+                className="flex items-center justify-between px-4 py-2.5 hover:bg-surface-alt/70 transition-colors"
               >
-                <div className="flex items-center space-x-3">
-                  <div className={`w-3 h-3 rounded-full ${device.is_online ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50' : 'bg-slate-600'}`} />
-                  <div>
-                    <div className="text-sm font-semibold text-slate-200">{device.hostname}</div>
-                    <div className="text-xs text-slate-500 font-mono">{device.ip_address || '127.0.0.1'} • {device.os_name}</div>
+                <div className="flex items-center space-x-3 min-w-0">
+                  <span
+                    className={`w-2 h-2 shrink-0 ${
+                      device.is_online ? 'bg-emerald-500' : 'bg-ink-muted/40'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono font-semibold text-ink truncate">
+                      {device.hostname}
+                    </div>
+                    <div className="text-[11px] font-mono text-ink-muted truncate">
+                      {device.ip_address || '127.0.0.1'} · {device.os_name || 'Windows'}
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                <span
+                  className={`shrink-0 ml-3 text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 border ${
                     device.is_online
-                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                  }`}>
-                    {device.is_online ? 'En ligne' : 'Hors ligne'}
-                  </span>
-                </div>
+                      ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : 'border-line-strong bg-surface-alt text-ink-muted'
+                  }`}
+                >
+                  {device.is_online ? 'En ligne' : 'Hors ligne'}
+                </span>
               </Link>
             ))}
 
             {devices.length === 0 && (
-              <div className="py-8 text-center text-sm text-slate-500">
-                Aucune machine enregistrée. Lancez l'agent Windows pour l'enrôler automatiquement.
+              <div className="py-10 px-4 text-center text-xs font-mono text-ink-muted">
+                Aucune machine enregistrée. Lancez l'agent Windows pour l'enrôler.
               </div>
             )}
           </div>
         </div>
 
-        {/* Recent Deployments */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center space-x-2.5">
-              <Rocket className="w-5 h-5 text-purple-400" />
-              <h2 className="text-base font-bold text-slate-100">Derniers Déploiements</h2>
+        {/* Derniers Déploiements */}
+        <div className="border border-line bg-surface flex flex-col">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-surface-alt border-b border-line">
+            <div className="flex items-center space-x-2">
+              <Icon name="deployed_code_update" size={16} className="text-accent" />
+              <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                Derniers Déploiements
+              </h2>
+              <span className="text-[11px] font-mono text-ink-muted tabular-nums">
+                ({deployments.length})
+              </span>
             </div>
-            <Link to="/deployments" className="text-xs font-semibold text-purple-400 hover:text-purple-300 flex items-center space-x-1">
+            <Link
+              to="/deployments"
+              className="text-[11px] font-mono uppercase tracking-wider text-accent hover:underline flex items-center space-x-1"
+            >
               <span>Voir tout</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <Icon name="arrow_forward" size={14} />
             </Link>
           </div>
 
-          <div className="space-y-3">
-            {deployments.slice(0, 5).map((dep) => (
-              <Link
-                key={dep.id}
-                to={`/deployments/${dep.id}`}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/60 border border-slate-800/80 transition"
-              >
-                <div>
-                  <div className="text-sm font-semibold text-slate-200">{dep.name}</div>
-                  <div className="text-xs text-slate-500 flex items-center space-x-2 mt-0.5">
-                    <span className="uppercase font-mono text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-slate-300">
-                      {dep.deployment_type}
-                    </span>
-                    <span>• {dep.total_targets} cible(s)</span>
+          <div className="divide-y divide-line">
+            {deployments.slice(0, 8).map((dep) => {
+              const statusStyle =
+                dep.status === 'COMPLETED'
+                  ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                  : dep.status === 'RUNNING'
+                  ? 'border-amber-600/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                  : dep.status === 'CANCELLED'
+                  ? 'border-rose-600/40 bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                  : 'border-line-strong bg-surface-alt text-ink-secondary';
+
+              return (
+                <Link
+                  key={dep.id}
+                  to={`/deployments/${dep.id}`}
+                  className="flex items-center justify-between px-4 py-2.5 hover:bg-surface-alt/70 transition-colors"
+                >
+                  <div className="min-w-0 pr-3">
+                    <div className="text-xs font-semibold text-ink truncate">
+                      {dep.name}
+                    </div>
+                    <div className="text-[11px] font-mono text-ink-muted flex items-center space-x-2 mt-0.5">
+                      <span className="uppercase px-1.5 py-0 border border-line bg-surface-alt text-ink-secondary text-[10px]">
+                        {dep.deployment_type}
+                      </span>
+                      <span className="tabular-nums">{dep.total_targets} cible(s)</span>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
-                    dep.status === 'COMPLETED'
-                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                      : dep.status === 'RUNNING'
-                      ? 'bg-purple-500/10 text-purple-400 border-purple-500/20 animate-pulse'
-                      : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                  }`}>
+                  <span
+                    className={`shrink-0 text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 border ${statusStyle}`}
+                  >
                     {dep.status}
                   </span>
-                </div>
-              </Link>
-            ))}
+                </Link>
+              );
+            })}
 
             {deployments.length === 0 && (
-              <div className="py-8 text-center text-sm text-slate-500">
+              <div className="py-10 px-4 text-center text-xs font-mono text-ink-muted">
                 Aucun déploiement n'a encore été créé.
               </div>
             )}

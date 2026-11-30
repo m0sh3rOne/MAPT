@@ -1,30 +1,17 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import {
-  LayoutDashboard,
-  Monitor,
-  FolderKanban,
-  Package,
-  Code2,
-  Rocket,
-  ShieldAlert,
-  Server,
-  Users as UsersIcon,
-  ShieldCheck,
-  Bot,
-  FolderArchive
-} from 'lucide-react';
+import { Icon } from '../common/Icon';
 
 const navItems = [
-  { to: '/', label: 'Tableau de bord', icon: LayoutDashboard },
-  { to: '/devices', label: 'Parc Machines', icon: Monitor },
-  { to: '/groups', label: 'Groupes', icon: FolderKanban },
-  { to: '/deployments', label: 'Déploiements', icon: Rocket },
-  { to: '/packages', label: 'Packages MSI/EXE', icon: Package },
-  { to: '/scripts', label: 'Scripts PS/Python', icon: Code2 },
-  { to: '/audit', label: 'Journal d’Audit', icon: ShieldAlert },
-  { to: '/profiles', label: 'Profils Utilisateurs', icon: FolderArchive },
+  { to: '/', label: 'Tableau de bord', icon: 'dashboard' },
+  { to: '/devices', label: 'Parc Machines', icon: 'desktop_windows' },
+  { to: '/groups', label: 'Groupes', icon: 'workspaces' },
+  { to: '/deployments', label: 'Déploiements', icon: 'deployed_code_update' },
+  { to: '/packages', label: 'Packages MSI/EXE', icon: 'inventory_2' },
+  { to: '/scripts', label: 'Scripts PS/Python', icon: 'terminal' },
+  { to: '/audit', label: 'Journal d’Audit', icon: 'receipt_long' },
+  { to: '/profiles', label: 'Profils Utilisateurs', icon: 'folder_shared' },
 ];
 
 export const Sidebar: React.FC = () => {
@@ -41,89 +28,118 @@ export const Sidebar: React.FC = () => {
   });
 
   return (
-    <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col h-screen sticky top-0">
+    <aside className="w-60 bg-surface border-r border-line flex flex-col h-screen sticky top-0 shrink-0">
       {/* Brand Header */}
-      <div className="h-16 flex items-center px-6 border-b border-slate-800 space-x-3">
-        <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 text-white font-black text-xl">
+      <div className="h-14 flex items-center px-4 border-b border-line space-x-3">
+        <div className="w-7 h-7 bg-accent text-white flex items-center justify-center font-mono font-bold text-sm tracking-tight">
           M
         </div>
-        <div>
-          <div className="font-extrabold text-lg text-slate-100 tracking-tight">MAPT</div>
-          <div className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Admin Parc</div>
+        <div className="leading-tight">
+          <div className="font-bold text-sm text-ink tracking-wide font-mono">MAPT</div>
+          <div className="text-[10px] text-ink-muted uppercase tracking-widest font-mono">Admin Parc</div>
         </div>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
-        <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-3 mb-2">
+      <nav className="flex-1 py-3 overflow-y-auto">
+        <div className="text-[10px] font-mono font-semibold text-ink-muted uppercase tracking-widest px-4 mb-1.5">
           Gestion du Parc
         </div>
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          return (
+        <div className="space-y-0.5">
+          {visibleNavItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
+              end={item.to === '/'}
               className={({ isActive }) =>
-                `flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition duration-150 ${
+                `flex items-center space-x-2.5 px-4 py-2 text-[13px] border-l-2 transition-colors ${
                   isActive
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    ? 'border-accent bg-surface-alt text-ink font-semibold'
+                    : 'border-transparent text-ink-secondary hover:text-ink hover:bg-surface-alt/60 font-medium'
                 }`
               }
             >
-              <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
+              {({ isActive }) => (
+                <>
+                  <Icon
+                    name={item.icon}
+                    size={18}
+                    filled={isActive}
+                    className={isActive ? 'text-accent' : 'text-ink-muted'}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </>
+              )}
             </NavLink>
-          );
-        })}
+          ))}
+        </div>
 
         {isSuperAdminOrAdmin && (
-          <>
-            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-3 pt-4 mb-2">
+          <div className="mt-5 pt-4 border-t border-line">
+            <div className="text-[10px] font-mono font-semibold text-ink-muted uppercase tracking-widest px-4 mb-1.5">
               Administration
             </div>
-            <NavLink
-              to="/users"
-              className={({ isActive }) =>
-                `flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition duration-150 ${
-                  isActive
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                }`
-              }
-            >
-              <UsersIcon className="w-4 h-4" />
-              <span>Utilisateurs</span>
-            </NavLink>
-
-            {isSuperAdmin && (
+            <div className="space-y-0.5">
               <NavLink
-                to="/mcp-server"
+                to="/users"
                 className={({ isActive }) =>
-                  `flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition duration-150 ${
+                  `flex items-center space-x-2.5 px-4 py-2 text-[13px] border-l-2 transition-colors ${
                     isActive
-                      ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30 shadow-sm'
-                      : 'text-slate-400 hover:text-purple-300 hover:bg-slate-800/60'
+                      ? 'border-accent bg-surface-alt text-ink font-semibold'
+                      : 'border-transparent text-ink-secondary hover:text-ink hover:bg-surface-alt/60 font-medium'
                   }`
                 }
               >
-                <Bot className="w-4 h-4 text-purple-400" />
-                <span className="flex-1">Serveur MCP</span>
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                  IA
-                </span>
+                {({ isActive }) => (
+                  <>
+                    <Icon
+                      name="group"
+                      size={18}
+                      filled={isActive}
+                      className={isActive ? 'text-accent' : 'text-ink-muted'}
+                    />
+                    <span>Utilisateurs</span>
+                  </>
+                )}
               </NavLink>
-            )}
-          </>
+
+              {isSuperAdmin && (
+                <NavLink
+                  to="/mcp-server"
+                  className={({ isActive }) =>
+                    `flex items-center space-x-2.5 px-4 py-2 text-[13px] border-l-2 transition-colors ${
+                      isActive
+                        ? 'border-accent bg-surface-alt text-ink font-semibold'
+                        : 'border-transparent text-ink-secondary hover:text-ink hover:bg-surface-alt/60 font-medium'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon
+                        name="hub"
+                        size={18}
+                        filled={isActive}
+                        className={isActive ? 'text-accent' : 'text-ink-muted'}
+                      />
+                      <span className="flex-1 truncate">Serveur MCP</span>
+                      <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 border border-line-strong text-ink-secondary uppercase">
+                        MCP
+                      </span>
+                    </>
+                  )}
+                </NavLink>
+              )}
+            </div>
+          </div>
         )}
       </nav>
 
       {/* Footer Info */}
-      <div className="p-4 border-t border-slate-800 text-xs text-slate-500">
+      <div className="px-4 py-3 border-t border-line text-[11px] font-mono text-ink-muted">
         <div className="flex items-center space-x-2">
-          <Server className="w-3.5 h-3.5 text-slate-400" />
-          <span>v1.0.0 — Modèle Pull</span>
+          <Icon name="dns" size={14} className="text-ink-muted" />
+          <span>v1.0.0 · PULL</span>
         </div>
       </div>
     </aside>
