@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -213,8 +214,46 @@ func (r *Runner) executeSingleJob(ctx context.Context, job *jobs.JobPayload) {
 	// 2. Progression initiale
 	_ = r.client.ProgressJob(job.JobID, 10, "Job initialisé sur l'agent")
 
-	// 3. Exécution
-	result, err := r.executor.Execute(ctx, job, r.cfg.ServerURL, r.cfg.AgentToken)
+	// 3. Exécution (cas spécial : forçage d'inventaire immédiat)
+	cmdStr, _ := job.Payload["command"].(string)
+	isForceInventory := job.Type == "inventory" || (job.Type == "command" && strings.TrimSpace(cmdStr) == "echo MAPT_FORCE_INVENTORY")
+
+	var result *jobs.ExecutionResult
+	var err error
+
+	if isForceInventory {
+		start := time.Now()
+		_ = r.client.ProgressJob(job.JobID, 30, "Collecte de l'inventaire matériel, logiciel et réseau en cours...")
+		inv := inventory.CollectInventory()
+		sendErr := r.client.SendInventory(inv)
+		dur := time.Since(start)
+		if sendErr != nil {
+			err = sendErr
+			result = &jobs.ExecutionResult{
+				ExitCode: 1,
+				Error:    fmt.Sprintf("Échec de l'envoi de l'inventaire : %v", sendErr),
+				Duration: dur,
+			}
+		} else {
+			summary := fmt.Sprintf(
+				"Inventaire complet mis à jour : %d écran(s) (%s), %d imprimante(s), %d périphérique(s) audio, %d logiciel(s), %d interface(s) réseau.",
+				len(inv.Displays),
+				inv.DisplayMode,
+				len(inv.Printers),
+				len(inv.AudioDevices),
+				len(inv.InstalledSoftware),
+				len(inv.NetworkInterfaces),
+			)
+			r.logger.Info(summary)
+			result = &jobs.ExecutionResult{
+				ExitCode: 0,
+				Output:   summary,
+				Duration: dur,
+			}
+		}
+	} else {
+		result, err = r.executor.Execute(ctx, job, r.cfg.ServerURL, r.cfg.AgentToken)
+	}
 
 	// 4. Envoi des logs collectés
 	logs := r.logger.FlushBuffer()
@@ -245,17 +284,19 @@ func (r *Runner) executeSingleJob(ctx context.Context, job *jobs.JobPayload) {
 		r.logger.Info("Job %s completed successfully (duration: %.2fs)", job.JobID, durationSec)
 		_ = r.client.CompleteJob(job.JobID, 0, durationSec, output)
 
-		// Rafraîchir l'inventaire matériel et logiciel immédiatement après un job réussi (désinstallation, installation, script, etc.)
-		go func() {
-			time.Sleep(3 * time.Second) // Temporisation pour laisser le temps aux désinstalleurs Windows d'écrire dans la base de registre
-			r.logger.Info("Refreshing system and software inventory post-job...")
-			inv := inventory.CollectInventory()
-			if err := r.client.SendInventory(inv); err != nil {
-				r.logger.Warn("Failed to submit post-job inventory: %v", err)
-			} else {
-				r.logger.Info("Post-job system and software inventory updated successfully.")
-			}
-		}()
+		// Rafraîchir l'inventaire matériel et logiciel immédiatement après un job réussi (sauf si le job était déjà un forçage d'inventaire)
+		if !isForceInventory {
+			go func() {
+				time.Sleep(3 * time.Second) // Temporisation pour laisser le temps aux désinstalleurs Windows d'écrire dans la base de registre
+				r.logger.Info("Refreshing system and software inventory post-job...")
+				inv := inventory.CollectInventory()
+				if err := r.client.SendInventory(inv); err != nil {
+					r.logger.Warn("Failed to submit post-job inventory: %v", err)
+				} else {
+					r.logger.Info("Post-job system and software inventory updated successfully.")
+				}
+			}()
+		}
 	}
 }
 

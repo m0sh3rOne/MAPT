@@ -149,6 +149,32 @@ export const DeviceDetail: React.FC = () => {
   });
 
   // Action Modals state
+  const [forceInventoryNotice, setForceInventoryNotice] = useState<string | null>(null);
+
+  const handleForceInventory = () => {
+    if (!device || createActionMutation.isPending) return;
+    createActionMutation.mutate(
+      {
+        name: `Forcer l'inventaire - ${device.hostname}`,
+        deployment_type: 'command',
+        custom_command: 'echo MAPT_FORCE_INVENTORY',
+        target_device_ids: [device.id],
+      },
+      {
+        onSuccess: () => {
+          setForceInventoryNotice("Ordre d'inventaire envoyé à l'agent. Les données vont s'actualiser sous quelques secondes.");
+          setTimeout(() => {
+            queryClient.invalidateQueries({ queryKey: ['device-inventory', id] });
+            queryClient.invalidateQueries({ queryKey: ['device-actions', id] });
+          }, 6000);
+          setTimeout(() => {
+            queryClient.invalidateQueries({ queryKey: ['device-inventory', id] });
+            setForceInventoryNotice(null);
+          }, 15000);
+        },
+      }
+    );
+  };
   const [activeModal, setActiveModal] = useState<
     'restart' | 'shutdown' | 'rename' | 'message' | 'script' | 'package' | 'logon' | 'uninstall_software' | 'create_user' | 'delete_user' | 'appmirror' | null
   >(null);
@@ -1660,6 +1686,31 @@ Write-Output "Operation terminee avec succes pour '$u'."
 
         return (
           <div className="space-y-5">
+            {/* Barre d'action Inventaire */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-mono text-ink-muted">
+                {inventory?.updated_at
+                  ? `Dernière remontée : ${new Date(inventory.updated_at).toLocaleString('fr-FR')}`
+                  : 'Aucune remontée enregistrée'}
+                {forceInventoryNotice && (
+                  <span className="ml-3 text-emerald-600 dark:text-emerald-400 font-semibold">
+                    · {forceInventoryNotice}
+                  </span>
+                )}
+              </div>
+              {currentUser?.role !== 'viewer' && (
+                <button
+                  type="button"
+                  onClick={handleForceInventory}
+                  disabled={createActionMutation.isPending}
+                  className="flex items-center space-x-1.5 border border-line-strong hover:border-accent bg-surface hover:bg-surface-alt text-ink px-3 py-1.5 text-xs font-mono uppercase tracking-wider transition-colors disabled:opacity-50"
+                >
+                  <Icon name="sync" size={15} className={`text-accent ${createActionMutation.isPending ? 'animate-spin' : ''}`} />
+                  <span>{createActionMutation.isPending ? 'Envoi...' : "Forcer l'inventaire"}</span>
+                </button>
+              )}
+            </div>
+
             {/* Synthèse CPU / RAM / Stockage */}
             <div className="grid grid-cols-1 md:grid-cols-3 border border-line bg-surface divide-y md:divide-y-0 md:divide-x divide-line">
               <div className="p-4">
@@ -3601,6 +3652,28 @@ Write-Output "Operation terminee avec succes pour '$u'."
                   </p>
                 </div>
               )}
+
+              {/* Card 11: Forcer l'Inventaire */}
+              <div
+                onClick={handleForceInventory}
+                className="group bg-slate-900/90 hover:bg-slate-850 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-5 cursor-pointer transition shadow-sm"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                    <Icon name="sync" size={20} className={createActionMutation.isPending ? 'animate-spin' : ''} />
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-500 group-hover:text-emerald-400 transition flex items-center gap-1">
+                    {createActionMutation.isPending ? 'Envoi...' : 'Lancer'} <Play className="w-3 h-3 fill-current" />
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-100 mb-1">Forcer l'Inventaire</h3>
+                <p className="text-xs text-slate-400">
+                  Déclenche immédiatement une collecte complète (imprimantes, écrans, audio, logiciels, réseau et utilisateurs).
+                </p>
+                {forceInventoryNotice && (
+                  <p className="text-[11px] font-mono text-emerald-400 mt-2">{forceInventoryNotice}</p>
+                )}
+              </div>
             </div>
           </div>
 
