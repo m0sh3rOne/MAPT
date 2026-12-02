@@ -554,6 +554,65 @@ export const api = {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const token = localStorage.getItem('mapt_token') || sessionStorage.getItem('mapt_token') || '';
     return `${proto}://${window.location.host}/api/v1/admin/devices/${deviceId}/mirror/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
+
+  // Super Admin - Réseau Serveur (Netplan)
+  getNetplanConfig: async (): Promise<{
+    filename: string;
+    has_backup: boolean;
+    raw_yaml: string;
+    interfaces: Array<{
+      name: string;
+      dhcp4: boolean;
+      address: string;
+      gateway: string;
+      nameservers: string[];
+      search_domains: string[];
+      is_default_route: boolean;
+      policy_routing: boolean;
+    }>;
+    live: {
+      interfaces_live: Array<{ name: string; status: string; addresses: string[] }>;
+      routes_main: string;
+      rules: string;
+      host_access_ok: boolean;
+      error?: string | null;
+    };
+  }> => {
+    const res = await apiClient.get('/admin/network/netplan');
+    return res.data;
+  },
+  updateNetplanConfig: async (payload: {
+    filename?: string;
+    mode: 'structured' | 'raw';
+    interfaces?: Array<{
+      name: string;
+      dhcp4: boolean;
+      address: string;
+      gateway: string;
+      nameservers: string[];
+      search_domains: string[];
+      is_default_route: boolean;
+      policy_routing: boolean;
+    }>;
+    raw_yaml?: string;
+    dry_run?: boolean;
+  }): Promise<{
+    success: boolean;
+    dry_run: boolean;
+    message: string;
+    generated_yaml: string;
+  }> => {
+    const res = await apiClient.post('/admin/network/netplan', payload);
+    return res.data;
+  },
+  restoreNetplanBackup: async (): Promise<{
+    success: boolean;
+    message: string;
+    raw_yaml: string;
+  }> => {
+    const res = await apiClient.post('/admin/network/netplan/restore');
+    return res.data;
   }
 };
 

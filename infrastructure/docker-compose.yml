@@ -55,6 +55,8 @@ services:
         NO_PROXY: ${NO_PROXY:-${no_proxy:-localhost,127.0.0.1}}
     container_name: mapt-backend
     restart: unless-stopped
+    pid: "host"
+    privileged: true
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,6 +86,7 @@ services:
       WOL_RELAY_PORT: ${WOL_RELAY_PORT:-9009}
     volumes:
       - ../agent:/agent:ro
+      - /etc/netplan:/host/etc/netplan
     ports:
       - "8000:8000"
 
