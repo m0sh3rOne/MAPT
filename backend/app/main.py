@@ -26,6 +26,10 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS previous_hostname VARCHAR(255);"))
             await conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS wins_name VARCHAR(255);"))
             await conn.execute(text("ALTER TABLE devices ADD COLUMN IF NOT EXISTS mac_address VARCHAR(50);"))
+            await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS printers JSON;"))
+            await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS displays JSON;"))
+            await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS display_mode VARCHAR(100);"))
+            await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS audio_devices JSON;"))
         except Exception as e:
             logger.warning(f"Note on column check: {e}")
 

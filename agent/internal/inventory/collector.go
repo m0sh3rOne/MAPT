@@ -32,6 +32,10 @@ type InventoryData struct {
 	LastBootAt        *time.Time               `json:"last_boot_at,omitempty"`
 	InstalledSoftware []map[string]interface{} `json:"installed_software,omitempty"`
 	LocalUsers        []map[string]interface{} `json:"local_users,omitempty"`
+	Printers          []map[string]interface{} `json:"printers,omitempty"`
+	Displays          []map[string]interface{} `json:"displays,omitempty"`
+	DisplayMode       string                   `json:"display_mode,omitempty"`
+	AudioDevices      []map[string]interface{} `json:"audio_devices,omitempty"`
 }
 
 func CollectInventory() *InventoryData {
@@ -46,6 +50,10 @@ func CollectInventory() *InventoryData {
 		CurrentUser:       "",
 		InstalledSoftware: make([]map[string]interface{}, 0),
 		LocalUsers:        make([]map[string]interface{}, 0),
+		Printers:          make([]map[string]interface{}, 0),
+		Displays:          make([]map[string]interface{}, 0),
+		DisplayMode:       "",
+		AudioDevices:      make([]map[string]interface{}, 0),
 	}
 
 	// Current User
@@ -100,7 +108,7 @@ func CollectInventory() *InventoryData {
 }
 
 func collectWindowsAdvanced(data *InventoryData) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	psScript := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
@@ -331,6 +339,359 @@ try {
     $res['network_interfaces'] = @($sortedNet)
 } catch {}
 
+# 4. Périphériques d'impression (Imprimantes + Version du pilote)
+try {
+    $printerList = @()
+    $driverVerMap = @{}
+    try {
+        Get-PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object {
+            $dName = $_.Name
+            $dVerStr = ""
+            if ($_.DriverVersion -and [uint64]$_.DriverVersion -gt 0) {
+                $v = [uint64]$_.DriverVersion
+                $dVerStr = "$(($v -shr 48) -band 0xFFFF).$(($v -shr 32) -band 0xFFFF).$(($v -shr 16) -band 0xFFFF).$($v -band 0xFFFF)"
+            }
+            if (-not $dVerStr -and $_.InfPath -and (Test-Path $_.InfPath)) {
+                try { $dVerStr = (Get-Item $_.InfPath -ErrorAction SilentlyContinue).VersionInfo.FileVersion } catch {}
+            }
+            if ($dName -and -not $driverVerMap.ContainsKey($dName)) {
+                $driverVerMap[$dName] = $dVerStr
+            }
+        }
+    } catch {}
+
+    # Fallback WMI pour les versions de pilotes si Get-PrinterDriver n'a pas suffi
+    try {
+        Get-CimInstance Win32_PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object {
+            $rawName = ($_.Name -split ',')[0].Trim()
+            if ($rawName -and (-not $driverVerMap.ContainsKey($rawName) -or -not $driverVerMap[$rawName])) {
+                $dPath = $_.DriverPath
+                $dVerStr = ""
+                if ($dPath -and (Test-Path $dPath)) {
+                    try { $dVerStr = (Get-Item $dPath -ErrorAction SilentlyContinue).VersionInfo.FileVersion } catch {}
+                }
+                if ($dVerStr) { $driverVerMap[$rawName] = $dVerStr }
+            }
+        }
+    } catch {}
+
+    $wmiPrinters = Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue
+    if ($wmiPrinters) {
+        foreach ($p in $wmiPrinters) {
+            $drvName = if ($p.DriverName) { $p.DriverName.Trim() } else { "" }
+            $drvVer = if ($drvName -and $driverVerMap.ContainsKey($drvName)) { $driverVerMap[$drvName] } else { "" }
+            $pStatus = if ($p.WorkOffline) { "Hors ligne" } elseif ($p.PrinterStatus -eq 3 -or $p.Status -eq "OK") { "Prête" } elseif ($p.PrinterStatus -eq 4) { "Impression" } elseif ($p.PrinterStatus -eq 1) { "Autre" } else { "$($p.Status)" }
+            $port = if ($p.PortName) { $p.PortName.Trim() } else { "" }
+            $isNet = [bool]($p.Network -or $port -match '^(IP_|WSD|\\\\|\d{1,3}\.\d{1,3}\.)')
+            $printerList += [PSCustomObject]@{
+                name = $p.Name
+                driver_name = $drvName
+                driver_version = $drvVer
+                port_name = $port
+                status = $pStatus
+                is_default = [bool]$p.Default
+                is_shared = [bool]$p.Shared
+                is_network = $isNet
+            }
+        }
+    }
+    $res['printers'] = @($printerList | Sort-Object @{Expression={$_.is_default}; Descending=$true}, name)
+} catch {}
+
+# 5. Écrans (Résolution, Fréquence) & Mode d'affichage (Unique / Dupliqué / Étendu)
+try {
+    $displayList = @()
+    $displayMode = ""
+
+    # Noms des moniteurs physiques via WMI (WmiMonitorID)
+    $monitorNames = @()
+    try {
+        Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction SilentlyContinue | ForEach-Object {
+            $mName = ""
+            if ($_.UserFriendlyName) {
+                $mName = ([System.Text.Encoding]::ASCII.GetString(($_.UserFriendlyName | Where-Object { $_ -ne 0 }))).Trim()
+            }
+            $mMfg = ""
+            if ($_.ManufacturerName) {
+                $mMfg = ([System.Text.Encoding]::ASCII.GetString(($_.ManufacturerName | Where-Object { $_ -ne 0 }))).Trim()
+            }
+            $label = if ($mName) { if ($mMfg -and -not $mName.StartsWith($mMfg)) { "$mMfg $mName" } else { $mName } } elseif ($mMfg) { $mMfg } else { "Écran" }
+            $monitorNames += $label
+        }
+    } catch {}
+
+    # Topologie et résolutions via Win32 QueryDisplayConfig (fonctionne avec QDC_DATABASE_CURRENT même en Session 0)
+    $qdcOk = $false
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class MaptDisplayHelper {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_RATIONAL { public uint Numerator; public uint Denominator; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_PATH_SOURCE_INFO {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_PATH_TARGET_INFO {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint outputTechnology;
+        public uint rotation;
+        public uint scaling;
+        public DISPLAYCONFIG_RATIONAL refreshRate;
+        public uint scanLineOrdering;
+        public bool targetAvailable;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_PATH_INFO {
+        public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+        public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
+        public uint flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_2DREGION { public uint cx; public uint cy; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINTL { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DISPLAYCONFIG_SOURCE_MODE {
+        public uint width;
+        public uint height;
+        public uint pixelFormat;
+        public POINTL position;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct DISPLAYCONFIG_MODE_INFO {
+        [FieldOffset(0)] public uint infoType;
+        [FieldOffset(4)] public uint id;
+        [FieldOffset(8)] public LUID adapterId;
+        [FieldOffset(16)] public DISPLAYCONFIG_SOURCE_MODE sourceMode;
+        [FieldOffset(60)] public uint pad;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        public uint type;
+        public uint size;
+        public LUID adapterId;
+        public uint id;
+        public uint flags;
+        public uint outputTechnology;
+        public ushort edidManufactureId;
+        public ushort edidProductCodeId;
+        public uint connectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    public static extern int QueryDisplayConfig(uint flags, ref uint numPathArrayElements, [Out] DISPLAYCONFIG_PATH_INFO[] pathArray, ref uint numModeInfoArrayElements, [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray, out uint currentTopologyId);
+
+    [DllImport("user32.dll")]
+    public static extern int QueryDisplayConfig(uint flags, ref uint numPathArrayElements, [Out] DISPLAYCONFIG_PATH_INFO[] pathArray, ref uint numModeInfoArrayElements, [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray, IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    public static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME deviceName);
+
+    public static object[] GetDisplays(out string topologyMode) {
+        topologyMode = "";
+        uint numPaths = 0, numModes = 0;
+        uint topoId = 0;
+        DISPLAYCONFIG_PATH_INFO[] paths = null;
+        DISPLAYCONFIG_MODE_INFO[] modes = null;
+
+        // 1. Tenter QDC_DATABASE_CURRENT (retourne directement la topologie Clone/Extend/Internal/External)
+        if (GetDisplayConfigBufferSizes(4, out numPaths, out numModes) == 0 && numPaths > 0) {
+            paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
+            modes = new DISPLAYCONFIG_MODE_INFO[numModes];
+            if (QueryDisplayConfig(4, ref numPaths, paths, ref numModes, modes, out topoId) != 0) {
+                paths = null;
+            }
+        }
+        // 2. Fallback QDC_ONLY_ACTIVE_PATHS
+        if (paths == null) {
+            if (GetDisplayConfigBufferSizes(2, out numPaths, out numModes) == 0 && numPaths > 0) {
+                paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
+                modes = new DISPLAYCONFIG_MODE_INFO[numModes];
+                if (QueryDisplayConfig(2, ref numPaths, paths, ref numModes, modes, IntPtr.Zero) != 0) {
+                    paths = null;
+                }
+            }
+        }
+        if (paths == null || numPaths == 0) return new object[0];
+
+        if (topoId == 1) topologyMode = "Écran principal uniquement";
+        else if (topoId == 2) topologyMode = "Dupliqué";
+        else if (topoId == 4) topologyMode = "Étendu";
+        else if (topoId == 8) topologyMode = "Écran externe uniquement";
+
+        var list = new List<object>();
+        var distinctPos = new HashSet<string>();
+        for (int i = 0; i < numPaths; i++) {
+            var p = paths[i];
+            uint w = 0, h = 0;
+            int px = 0, py = 0;
+            if (p.sourceInfo.modeInfoIdx < numModes && modes[p.sourceInfo.modeInfoIdx].infoType == 1) {
+                var sm = modes[p.sourceInfo.modeInfoIdx].sourceMode;
+                w = sm.width;
+                h = sm.height;
+                px = sm.position.x;
+                py = sm.position.y;
+                distinctPos.Add(px + "," + py);
+            }
+            int hz = 0;
+            if (p.targetInfo.refreshRate.Denominator > 0) {
+                hz = (int)Math.Round((double)p.targetInfo.refreshRate.Numerator / p.targetInfo.refreshRate.Denominator);
+            }
+            string friendly = "";
+            var nameReq = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
+            nameReq.type = 2; // DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
+            nameReq.size = (uint)Marshal.SizeOf(typeof(DISPLAYCONFIG_TARGET_DEVICE_NAME));
+            nameReq.adapterId = p.targetInfo.adapterId;
+            nameReq.id = p.targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(ref nameReq) == 0 && !string.IsNullOrWhiteSpace(nameReq.monitorFriendlyDeviceName)) {
+                friendly = nameReq.monitorFriendlyDeviceName.Trim();
+            }
+            list.Add(new {
+                name = friendly,
+                width = (int)w,
+                height = (int)h,
+                refresh_rate = hz,
+                is_primary = (px == 0 && py == 0),
+                position_x = px,
+                position_y = py
+            });
+        }
+        if (string.IsNullOrEmpty(topologyMode)) {
+            if (list.Count <= 1) topologyMode = "Écran unique";
+            else if (distinctPos.Count <= 1) topologyMode = "Dupliqué";
+            else topologyMode = "Étendu";
+        }
+        return list.ToArray();
+    }
+}
+"@ -ErrorAction SilentlyContinue
+
+        $topo = ""
+        $rawDisplays = [MaptDisplayHelper]::GetDisplays([ref]$topo)
+        if ($rawDisplays -and $rawDisplays.Count -gt 0) {
+            $qdcOk = $true
+            $displayMode = $topo
+            $idx = 0
+            foreach ($d in $rawDisplays) {
+                $dName = if ($d.name) { $d.name } elseif ($idx -lt $monitorNames.Count) { $monitorNames[$idx] } else { "Écran $($idx + 1)" }
+                $resStr = if ($d.width -gt 0 -and $d.height -gt 0) { "$($d.width)x$($d.height)" } else { "Inconnue" }
+                $displayList += [PSCustomObject]@{
+                    name = $dName
+                    resolution = $resStr
+                    width = $d.width
+                    height = $d.height
+                    refresh_rate = $d.refresh_rate
+                    is_primary = [bool]$d.is_primary
+                }
+                $idx++
+            }
+        }
+    } catch {}
+
+    # Fallback WMI Win32_VideoController si QueryDisplayConfig n'a rien renvoyé
+    if (-not $qdcOk) {
+        $vcs = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.CurrentHorizontalResolution -gt 0 }
+        $idx = 0
+        foreach ($vc in $vcs) {
+            $dName = if ($idx -lt $monitorNames.Count) { $monitorNames[$idx] } elseif ($vc.Name) { $vc.Name } else { "Écran $($idx + 1)" }
+            $displayList += [PSCustomObject]@{
+                name = $dName
+                resolution = "$($vc.CurrentHorizontalResolution)x$($vc.CurrentVerticalResolution)"
+                width = [int]$vc.CurrentHorizontalResolution
+                height = [int]$vc.CurrentVerticalResolution
+                refresh_rate = [int]$vc.CurrentRefreshRate
+                is_primary = ($idx -eq 0)
+            }
+            $idx++
+        }
+        if (-not $displayMode) {
+            $displayMode = if ($displayList.Count -gt 1) { "Multi-écrans" } elseif ($displayList.Count -eq 1) { "Écran unique" } else { "" }
+        }
+    }
+
+    $res['displays'] = @($displayList)
+    if ($displayMode) { $res['display_mode'] = $displayMode }
+} catch {}
+
+# 6. Périphériques Audio (Entrées & Sorties via MMDevices Registry — 100% fiable en Session 0)
+try {
+    $audioList = @()
+    $mmBase = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio"
+    $flowMap = @{ "Render" = "output"; "Capture" = "input" }
+
+    foreach ($flowKey in @("Render", "Capture")) {
+        $flowPath = Join-Path $mmBase $flowKey
+        if (-not (Test-Path $flowPath)) { continue }
+        $direction = $flowMap[$flowKey]
+        $activeItems = @()
+
+        Get-ChildItem -Path $flowPath -ErrorAction SilentlyContinue | ForEach-Object {
+            $epKey = $_
+            $state = (Get-ItemProperty -Path $epKey.PSPath -Name "DeviceState" -ErrorAction SilentlyContinue).DeviceState
+            # DeviceState 1 = ACTIVE (branché et activé)
+            if ($state -ne 1) { return }
+
+            $propsPath = Join-Path $epKey.PSPath "Properties"
+            if (-not (Test-Path $propsPath)) { return }
+            $props = Get-ItemProperty -Path $propsPath -ErrorAction SilentlyContinue
+            $epDesc = $props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'
+            $devName = $props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
+            if (-not $epDesc -and -not $devName) { return }
+
+            $fullName = if ($epDesc -and $devName) { "$epDesc ($devName)" } elseif ($epDesc) { "$epDesc" } else { "$devName" }
+            $activeItems += [PSCustomObject]@{
+                name = $fullName.Trim()
+                device = if ($devName) { "$devName".Trim() } else { "" }
+                direction = $direction
+                status = "Actif"
+            }
+        }
+        $audioList += $activeItems
+    }
+
+    # Fallback Win32_SoundDevice si MMDevices n'a renvoyé aucun périphérique
+    if ($audioList.Count -eq 0) {
+        Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name) {
+                $audioList += [PSCustomObject]@{
+                    name = $_.Name.Trim()
+                    device = if ($_.Manufacturer) { $_.Manufacturer.Trim() } else { "" }
+                    direction = "output"
+                    status = if ($_.Status -eq "OK") { "Actif" } else { "$($_.Status)" }
+                }
+            }
+        }
+    }
+    $res['audio_devices'] = @($audioList)
+} catch {}
+
 $res | ConvertTo-Json -Depth 4 -Compress
 `
 
@@ -364,6 +725,10 @@ $res | ConvertTo-Json -Depth 4 -Compress
 		LocalUsers        []map[string]interface{} `json:"local_users"`
 		InstalledSoftware []map[string]interface{} `json:"installed_software"`
 		NetworkInterfaces []map[string]interface{} `json:"network_interfaces"`
+		Printers          []map[string]interface{} `json:"printers"`
+		Displays          []map[string]interface{} `json:"displays"`
+		DisplayMode       string                   `json:"display_mode"`
+		AudioDevices      []map[string]interface{} `json:"audio_devices"`
 	}
 
 	if err := json.Unmarshal(out.Bytes(), &parsed); err == nil {
@@ -407,6 +772,18 @@ $res | ConvertTo-Json -Depth 4 -Compress
 		}
 		if len(parsed.InstalledSoftware) > 0 {
 			data.InstalledSoftware = parsed.InstalledSoftware
+		}
+		if len(parsed.Printers) > 0 {
+			data.Printers = parsed.Printers
+		}
+		if len(parsed.Displays) > 0 {
+			data.Displays = parsed.Displays
+		}
+		if parsed.DisplayMode != "" {
+			data.DisplayMode = parsed.DisplayMode
+		}
+		if len(parsed.AudioDevices) > 0 {
+			data.AudioDevices = parsed.AudioDevices
 		}
 		if len(parsed.NetworkInterfaces) > 0 {
 			data.NetworkInterfaces = parsed.NetworkInterfaces

@@ -389,5 +389,9 @@ class DeviceService:
             last_boot_at=inventory.last_boot_at,
             installed_software=sanitize_data(inventory.installed_software),
             local_users=sanitize_data(inventory.local_users),
+            printers=sanitize_data(inventory.printers),
+            displays=sanitize_data(inventory.displays),
+            display_mode=sanitize_string(inventory.display_mode),
+            audio_devices=sanitize_data(inventory.audio_devices),
             updated_at=inventory.updated_at
         )

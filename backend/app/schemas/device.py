@@ -93,6 +93,10 @@ class DeviceInventoryUpdate(BaseModel):
     last_boot_at: Optional[datetime] = None
     installed_software: Optional[List[dict]] = None
     local_users: Optional[List[dict]] = None
+    printers: Optional[List[dict]] = None
+    displays: Optional[List[dict]] = None
+    display_mode: Optional[str] = None
+    audio_devices: Optional[List[dict]] = None
 
 
 class DeviceInventoryResponse(DeviceInventoryUpdate):

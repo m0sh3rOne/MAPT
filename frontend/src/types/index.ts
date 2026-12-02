@@ -70,6 +70,33 @@ export interface NetworkInterface {
   flags?: string;
 }
 
+export interface PrinterInfo {
+  name: string;
+  driver_name?: string;
+  driver_version?: string;
+  port_name?: string;
+  status?: string;
+  is_default?: boolean;
+  is_shared?: boolean;
+  is_network?: boolean;
+}
+
+export interface DisplayInfo {
+  name: string;
+  resolution: string;
+  width?: number;
+  height?: number;
+  refresh_rate?: number;
+  is_primary?: boolean;
+}
+
+export interface AudioDeviceInfo {
+  name: string;
+  device?: string;
+  direction: 'output' | 'input' | string;
+  status?: string;
+}
+
 export interface DeviceInventory {
   device_id: string;
   cpu_model?: string;
@@ -83,6 +110,10 @@ export interface DeviceInventory {
   last_boot_at?: string;
   installed_software?: InstalledSoftware[];
   local_users?: LocalUser[];
+  printers?: PrinterInfo[];
+  displays?: DisplayInfo[];
+  display_mode?: string;
+  audio_devices?: AudioDeviceInfo[];
   updated_at: string;
 }
 

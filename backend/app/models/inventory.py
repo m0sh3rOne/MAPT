@@ -20,6 +20,10 @@ class DeviceInventory(Base):
     last_boot_at = Column(DateTime(timezone=True), nullable=True)
     installed_software = Column(JSON, nullable=True)
     local_users = Column(JSON, nullable=True)
+    printers = Column(JSON, nullable=True)
+    displays = Column(JSON, nullable=True)
+    display_mode = Column(String(100), nullable=True)
+    audio_devices = Column(JSON, nullable=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
     device = relationship("Device", back_populates="inventory")

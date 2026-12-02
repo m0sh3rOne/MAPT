@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../services/api';
+import { Icon } from '../../components/common/Icon';
 import {
   Monitor,
   ArrowLeft,
@@ -1649,59 +1650,248 @@ Write-Output "Operation terminee avec succes pour '$u'."
       </div>
 
       {/* Tab 1: Hardware Inventory */}
-      {activeTab === 'inventory' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* CPU Card */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                <Cpu className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs text-slate-400 uppercase font-bold">Processeur</div>
-                <div className="text-base font-semibold text-slate-100">{inventory?.cpu_model || 'Intel / AMD'}</div>
-              </div>
-            </div>
-            <div className="text-sm text-slate-400">
-              Cœurs : <span className="font-semibold text-slate-200">{inventory?.cpu_cores || 4} cœurs</span>
-            </div>
-          </div>
+      {activeTab === 'inventory' && (() => {
+        const printers = inventory?.printers || [];
+        const displays = inventory?.displays || [];
+        const displayMode = inventory?.display_mode || '';
+        const audioDevices = inventory?.audio_devices || [];
+        const audioOutputs = audioDevices.filter((a) => a.direction !== 'input');
+        const audioInputs = audioDevices.filter((a) => a.direction === 'input');
 
-          {/* Memory Card */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center">
-                <Layers className="w-5 h-5" />
+        return (
+          <div className="space-y-5">
+            {/* Synthèse CPU / RAM / Stockage */}
+            <div className="grid grid-cols-1 md:grid-cols-3 border border-line bg-surface divide-y md:divide-y-0 md:divide-x divide-line">
+              <div className="p-4">
+                <div className="flex items-center justify-between text-ink-muted mb-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Processeur</span>
+                  <Icon name="memory" size={18} className="text-accent" />
+                </div>
+                <div className="text-sm font-semibold text-ink">{inventory?.cpu_model || 'Intel / AMD'}</div>
+                <div className="mt-2 text-xs font-mono text-ink-muted">
+                  Cœurs : <span className="text-ink font-semibold tabular-nums">{inventory?.cpu_cores || 4}</span>
+                </div>
               </div>
-              <div>
-                <div className="text-xs text-slate-400 uppercase font-bold">Mémoire RAM</div>
-                <div className="text-base font-semibold text-slate-100">
-                  {inventory?.total_memory_mb ? `${Math.round(inventory.total_memory_mb / 1024)} Go` : '16 Go'}
+
+              <div className="p-4">
+                <div className="flex items-center justify-between text-ink-muted mb-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Mémoire RAM</span>
+                  <Icon name="developer_board" size={18} className="text-accent" />
+                </div>
+                <div className="text-sm font-mono font-bold text-ink tabular-nums">
+                  {inventory?.total_memory_mb ? `${Math.round(inventory.total_memory_mb / 1024)} Go` : '—'}
+                </div>
+                <div className="mt-2 text-xs font-mono text-ink-muted tabular-nums">
+                  Total : <span className="text-ink">{inventory?.total_memory_mb ? `${inventory.total_memory_mb} Mo` : '—'}</span>
+                </div>
+              </div>
+
+              <div className="p-4">
+                <div className="flex items-center justify-between text-ink-muted mb-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Stockage Principal</span>
+                  <Icon name="hard_drive" size={18} className="text-accent" />
+                </div>
+                <div className="text-sm font-mono font-bold text-ink tabular-nums">
+                  {inventory?.disk_total_gb ? `${inventory.disk_total_gb} Go` : '—'}
+                </div>
+                <div className="mt-2 text-xs font-mono text-ink-muted tabular-nums">
+                  Libre : <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{inventory?.disk_free_gb != null ? `${inventory.disk_free_gb} Go` : '—'}</span>
                 </div>
               </div>
             </div>
-            <div className="text-sm text-slate-400">
-              Total : <span className="font-mono text-slate-200">{inventory?.total_memory_mb || 16384} Mo</span>
-            </div>
-          </div>
 
-          {/* Disk Storage Card */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                <HardDrive className="w-5 h-5" />
+            {/* Écrans & Mode d'affichage */}
+            <div className="border border-line bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-surface-alt border-b border-line">
+                <div className="flex items-center space-x-2">
+                  <Icon name="monitor" size={16} className="text-accent" />
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                    Écrans &amp; Affichage
+                  </h3>
+                  <span className="text-[11px] font-mono text-ink-muted tabular-nums">({displays.length})</span>
+                </div>
+                {displayMode && (
+                  <div className="flex items-center space-x-1.5 text-[11px] font-mono">
+                    <span className="text-ink-muted uppercase">Mode :</span>
+                    <span className="px-2 py-0.5 border border-accent/50 bg-accent-subtle text-accent font-semibold uppercase">
+                      {displayMode}
+                    </span>
+                  </div>
+                )}
               </div>
-              <div>
-                <div className="text-xs text-slate-400 uppercase font-bold">Stockage Principal</div>
-                <div className="text-base font-semibold text-slate-100">{inventory?.disk_total_gb || 500} Go</div>
-              </div>
+
+              {displays.length > 0 ? (
+                <div className="divide-y divide-line">
+                  {displays.map((disp, idx) => (
+                    <div key={idx} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <Icon name="desktop_windows" size={16} className="text-ink-muted shrink-0" />
+                        <div className="min-w-0">
+                          <div className="flex items-center space-x-2">
+                            <span className="text-xs font-semibold text-ink truncate">
+                              {disp.name || `Écran ${idx + 1}`}
+                            </span>
+                            {disp.is_primary && (
+                              <span className="text-[10px] font-mono uppercase px-1.5 py-0 border border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                                Principal
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center space-x-3 text-xs font-mono tabular-nums">
+                        <span className="px-2 py-0.5 border border-line bg-surface-alt text-ink font-semibold">
+                          {disp.resolution || 'Inconnue'}
+                        </span>
+                        {disp.refresh_rate ? (
+                          <span className="text-ink-muted">{disp.refresh_rate} Hz</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="px-4 py-5 text-xs font-mono text-ink-muted">
+                  Aucun écran détecté — en attente de la prochaine remontée d'inventaire (agent à jour requis).
+                </div>
+              )}
             </div>
-            <div className="text-sm text-slate-400">
-              Espace libre : <span className="font-semibold text-emerald-400">{inventory?.disk_free_gb || 250} Go</span>
+
+            {/* Périphériques d'impression */}
+            <div className="border border-line bg-surface">
+              <div className="flex items-center justify-between px-4 py-2.5 bg-surface-alt border-b border-line">
+                <div className="flex items-center space-x-2">
+                  <Icon name="print" size={16} className="text-accent" />
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                    Périphériques d'impression
+                  </h3>
+                  <span className="text-[11px] font-mono text-ink-muted tabular-nums">({printers.length})</span>
+                </div>
+              </div>
+
+              {printers.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-line bg-surface-alt/50 text-[10px] font-mono uppercase tracking-wider text-ink-muted">
+                        <th className="px-4 py-2 font-semibold">Imprimante</th>
+                        <th className="px-4 py-2 font-semibold">Pilote</th>
+                        <th className="px-4 py-2 font-semibold">Version du pilote</th>
+                        <th className="px-4 py-2 font-semibold">Port</th>
+                        <th className="px-4 py-2 font-semibold text-right">Statut</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line text-xs">
+                      {printers.map((pr, idx) => (
+                        <tr key={idx} className="hover:bg-surface-alt/50 transition-colors">
+                          <td className="px-4 py-2.5 font-medium text-ink">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span>{pr.name}</span>
+                              {pr.is_default && (
+                                <span className="text-[9px] font-mono uppercase px-1.5 py-0 border border-accent/50 bg-accent-subtle text-accent">
+                                  Par défaut
+                                </span>
+                              )}
+                              {pr.is_network && (
+                                <span className="text-[9px] font-mono uppercase px-1.5 py-0 border border-line-strong text-ink-secondary">
+                                  Réseau
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-ink-secondary">{pr.driver_name || '—'}</td>
+                          <td className="px-4 py-2.5 font-mono text-ink tabular-nums">
+                            {pr.driver_version || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-ink-muted text-[11px]">
+                            {pr.port_name || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <span
+                              className={`text-[10px] font-mono uppercase px-2 py-0.5 border ${
+                                pr.status === 'Hors ligne'
+                                  ? 'border-line-strong bg-surface-alt text-ink-muted'
+                                  : 'border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {pr.status || 'Prête'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="px-4 py-5 text-xs font-mono text-ink-muted">
+                  Aucune imprimante répertoriée — en attente de la prochaine remontée d'inventaire.
+                </div>
+              )}
+            </div>
+
+            {/* Périphériques Audio (Sorties & Entrées) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 border border-line bg-surface divide-y lg:divide-y-0 lg:divide-x divide-line">
+              {/* Sorties Audio */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-surface-alt border-b border-line">
+                  <div className="flex items-center space-x-2">
+                    <Icon name="volume_up" size={16} className="text-accent" />
+                    <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                      Audio — Sorties
+                    </h3>
+                    <span className="text-[11px] font-mono text-ink-muted tabular-nums">({audioOutputs.length})</span>
+                  </div>
+                </div>
+                {audioOutputs.length > 0 ? (
+                  <div className="divide-y divide-line">
+                    {audioOutputs.map((aud, idx) => (
+                      <div key={idx} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                        <span className="text-ink font-medium truncate pr-3">{aud.name}</span>
+                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 border border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 shrink-0">
+                          {aud.status || 'Actif'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-4 py-5 text-xs font-mono text-ink-muted">
+                    Aucune sortie audio active détectée.
+                  </div>
+                )}
+              </div>
+
+              {/* Entrées Audio */}
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-surface-alt border-b border-line">
+                  <div className="flex items-center space-x-2">
+                    <Icon name="mic" size={16} className="text-accent" />
+                    <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-ink">
+                      Audio — Entrées
+                    </h3>
+                    <span className="text-[11px] font-mono text-ink-muted tabular-nums">({audioInputs.length})</span>
+                  </div>
+                </div>
+                {audioInputs.length > 0 ? (
+                  <div className="divide-y divide-line">
+                    {audioInputs.map((aud, idx) => (
+                      <div key={idx} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                        <span className="text-ink font-medium truncate pr-3">{aud.name}</span>
+                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 border border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 shrink-0">
+                          {aud.status || 'Actif'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-4 py-5 text-xs font-mono text-ink-muted">
+                    Aucune entrée audio active détectée.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Tab: Software Inventory (NEW!) */}
       {activeTab === 'software' && (() => {
