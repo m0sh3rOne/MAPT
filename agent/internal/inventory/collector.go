@@ -3,7 +3,6 @@ package inventory
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode/utf16"
 )
 
 type InventoryData struct {
@@ -695,15 +693,20 @@ try {
 $res | ConvertTo-Json -Depth 4 -Compress
 `
 
-	utf16Runes := utf16.Encode([]rune(psScript))
-	utf16Bytes := make([]byte, len(utf16Runes)*2)
-	for i, r := range utf16Runes {
-		utf16Bytes[i*2] = byte(r)
-		utf16Bytes[i*2+1] = byte(r >> 8)
+	// Écrire le script dans un fichier temporaire UTF-8 avec BOM pour éviter la limite
+	// Windows de 32 767 caractères de CreateProcess (-EncodedCommand) et préserver les accents.
+	tmpFile, err := os.CreateTemp("", "mapt-inv-*.ps1")
+	if err != nil {
+		return
 	}
-	encodedScript := base64.StdEncoding.EncodeToString(utf16Bytes)
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
 
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodedScript)
+	_, _ = tmpFile.Write([]byte{0xEF, 0xBB, 0xBF})
+	_, _ = tmpFile.WriteString(psScript)
+	_ = tmpFile.Close()
+
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tmpPath)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
