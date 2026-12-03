@@ -68,7 +68,7 @@ async def get_server_agent_version(
 async def upgrade_device_agent(
     device_id: UUID,
     request: Request,
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMINISTRATOR, UserRole.OPERATOR)),
+    current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN, UserRole.ADMINISTRATOR, UserRole.OPERATOR])),
     db: AsyncSession = Depends(get_db),
 ):
     """Déclenche immédiatement la mise à jour (Self Update) du binaire mapt-agent.exe sur une machine."""

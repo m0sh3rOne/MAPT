@@ -255,7 +255,7 @@ def _collect_live_network_state() -> Dict[str, Any]:
 
 @router.get("/netplan")
 async def get_netplan_config(
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
     """Lit la configuration Netplan actuelle et l'état réseau en direct de l'hôte (Super Admin)."""
     target_path = _find_netplan_file()
@@ -288,7 +288,7 @@ async def update_netplan_config(
     payload: NetplanUpdateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
     """Valide (netplan generate) et applique (netplan apply) la configuration Netplan avec sauvegarde auto."""
     target_path = _find_netplan_file(payload.filename)
@@ -395,7 +395,7 @@ async def update_netplan_config(
 
 @router.post("/netplan/restore")
 async def restore_netplan_backup(
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
     """Restaure la dernière sauvegarde (.bak) et réapplique Netplan."""
     target_path = _find_netplan_file()
