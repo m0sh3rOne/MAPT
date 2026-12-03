@@ -153,7 +153,7 @@ net start mapt-agent >nul 2>&1
     dep = await dep_service.create_deployment(
         dep_in=DeploymentCreate(
             name=f"Upgrade Agent v{target_version} - {device.hostname}",
-            deployment_type="powershell",
+            deployment_type="command",
             custom_command=self_update_ps,
             target_device_ids=[device.id],
         ),
