@@ -72,6 +72,9 @@ impl Drop for DesktopGuard {
 }
 
 pub fn focus_window(hwnd: isize) {
+    if crate::input::desktop::is_desktop_window(hwnd) {
+        return;
+    }
     let target = as_hwnd(hwnd);
     let _guard = DesktopGuard::new(target);
     unsafe {
@@ -112,7 +115,12 @@ pub fn client_size(hwnd: isize) -> Option<(i32, i32)> {
 fn client_to_abs(hwnd: HWND, x: i32, y: i32) -> (i32, i32) {
     let mut pt = POINT { x, y };
     unsafe {
-        let _ = ClientToScreen(hwnd, &mut pt);
+        if let Some(mon) = crate::input::desktop::monitor_for_window(hwnd.0 as isize) {
+            pt.x = mon.left + x;
+            pt.y = mon.top + y;
+        } else {
+            let _ = ClientToScreen(hwnd, &mut pt);
+        }
         let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
         let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);

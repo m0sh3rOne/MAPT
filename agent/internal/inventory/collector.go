@@ -613,21 +613,126 @@ public static class MaptDisplayHelper {
         }
     } catch {}
 
-    # Fallback WMI Win32_VideoController si QueryDisplayConfig n'a rien renvoyé
+    # Priorité 2 (Session 0 / SYSTEM) : Registre GraphicsDrivers\Configuration (donne tous les écrans, résolutions, Hz et mode Étendu/Dupliqué)
     if (-not $qdcOk) {
-        $vcs = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.CurrentHorizontalResolution -gt 0 }
-        $idx = 0
-        foreach ($vc in $vcs) {
-            $dName = if ($idx -lt $monitorNames.Count) { $monitorNames[$idx] } elseif ($vc.Name) { $vc.Name } else { "Écran $($idx + 1)" }
-            $displayList += [PSCustomObject]@{
-                name = $dName
-                resolution = "$($vc.CurrentHorizontalResolution)x$($vc.CurrentVerticalResolution)"
-                width = [int]$vc.CurrentHorizontalResolution
-                height = [int]$vc.CurrentVerticalResolution
-                refresh_rate = [int]$vc.CurrentRefreshRate
-                is_primary = ($idx -eq 0)
+        try {
+            $gdBase = "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration"
+            if (Test-Path $gdBase) {
+                $monCount = $monitorNames.Count
+                $allCfgs = Get-ChildItem -Path $gdBase -ErrorAction SilentlyContinue | ForEach-Object {
+                    $p = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue
+                    $subCount = (Get-ChildItem -Path $_.PSPath -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d+$' }).Count
+                    [PSCustomObject]@{
+                        Name = $_.PSChildName
+                        Path = $_.PSPath
+                        Timestamp = if ($p.Timestamp) { [int64]$p.Timestamp } else { 0 }
+                        SubCount = $subCount
+                    }
+                } | Where-Object { $_.SubCount -gt 0 -and $_.Name -notmatch '^SIMULATED|^NOEDID' }
+
+                # Privilégier la config la plus récente correspondant au nombre de moniteurs actifs WMI
+                $bestCfg = $null
+                if ($monCount -gt 0) {
+                    $bestCfg = $allCfgs | Where-Object { $_.SubCount -eq $monCount } | Sort-Object Timestamp -Descending | Select-Object -First 1
+                }
+                if (-not $bestCfg) {
+                    $bestCfg = $allCfgs | Sort-Object Timestamp -Descending | Select-Object -First 1
+                }
+
+                if ($bestCfg) {
+                    $srcKeys = Get-ChildItem -Path $bestCfg.Path -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d+$' } | Sort-Object PSChildName
+                    $posSet = @{}
+                    $idx = 0
+                    foreach ($sk in $srcKeys) {
+                        $sp = Get-ItemProperty -Path $sk.PSPath -ErrorAction SilentlyContinue
+                        $w = if ($sp.'PrimSurfSize.cx') { [int]$sp.'PrimSurfSize.cx' } else { 0 }
+                        $h = if ($sp.'PrimSurfSize.cy') { [int]$sp.'PrimSurfSize.cy' } else { 0 }
+                        $px = if ($null -ne $sp.'Position.cx') { [int]$sp.'Position.cx' } else { 0 }
+                        $py = if ($null -ne $sp.'Position.cy') { [int]$sp.'Position.cy' } else { 0 }
+                        $posSet["$px,$py"] = $true
+
+                        $tgtKeys = Get-ChildItem -Path $sk.PSPath -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d+$' } | Sort-Object PSChildName
+                        if (-not $tgtKeys -or $tgtKeys.Count -eq 0) {
+                            $dName = if ($idx -lt $monitorNames.Count) { $monitorNames[$idx] } else { "Écran $($idx + 1)" }
+                            $displayList += [PSCustomObject]@{
+                                name = $dName
+                                resolution = if ($w -gt 0 -and $h -gt 0) { "${w}x${h}" } else { "Inconnue" }
+                                width = $w
+                                height = $h
+                                refresh_rate = 0
+                                is_primary = ($px -eq 0 -and $py -eq 0)
+                            }
+                            $idx++
+                        } else {
+                            foreach ($tk in $tgtKeys) {
+                                $tp = Get-ItemProperty -Path $tk.PSPath -ErrorAction SilentlyContinue
+                                $tw = if ($w -gt 0) { $w } elseif ($tp.'ActiveSize.cx') { [int]$tp.'ActiveSize.cx' } else { 0 }
+                                $th = if ($h -gt 0) { $h } elseif ($tp.'ActiveSize.cy') { [int]$tp.'ActiveSize.cy' } else { 0 }
+                                $hz = 0
+                                if ($tp.'VSyncFreq.Numerator' -and $tp.'VSyncFreq.Denominator' -and [double]$tp.'VSyncFreq.Denominator' -gt 0) {
+                                    $hz = [int][math]::Round([double]$tp.'VSyncFreq.Numerator' / [double]$tp.'VSyncFreq.Denominator')
+                                }
+                                $dName = if ($idx -lt $monitorNames.Count) { $monitorNames[$idx] } else { "Écran $($idx + 1)" }
+                                $displayList += [PSCustomObject]@{
+                                    name = $dName
+                                    resolution = if ($tw -gt 0 -and $th -gt 0) { "${tw}x${th}" } else { "Inconnue" }
+                                    width = $tw
+                                    height = $th
+                                    refresh_rate = $hz
+                                    is_primary = ($px -eq 0 -and $py -eq 0 -and $idx -eq 0)
+                                }
+                                $idx++
+                            }
+                        }
+                    }
+
+                    if ($displayList.Count -gt 0) {
+                        $qdcOk = $true
+                        if ($displayList.Count -eq 1) {
+                            $displayMode = "Écran unique"
+                        } elseif ($posSet.Count -le 1) {
+                            $displayMode = "Dupliqué"
+                        } else {
+                            $displayMode = "Étendu"
+                        }
+                    }
+                }
             }
-            $idx++
+        } catch {}
+    }
+
+    # Priorité 3 : Fallback WMI (WmiMonitorID + Win32_VideoController) — liste tous les moniteurs physiques
+    if (-not $qdcOk) {
+        $vcs = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.CurrentHorizontalResolution -gt 0 })
+        $primaryVc = if ($vcs.Count -gt 0) { $vcs[0] } else { $null }
+        if ($monitorNames.Count -gt 0) {
+            for ($i = 0; $i -lt $monitorNames.Count; $i++) {
+                $vc = if ($i -lt $vcs.Count) { $vcs[$i] } else { $primaryVc }
+                $w = if ($vc) { [int]$vc.CurrentHorizontalResolution } else { 0 }
+                $h = if ($vc) { [int]$vc.CurrentVerticalResolution } else { 0 }
+                $hz = if ($vc) { [int]$vc.CurrentRefreshRate } else { 0 }
+                $displayList += [PSCustomObject]@{
+                    name = $monitorNames[$i]
+                    resolution = if ($w -gt 0 -and $h -gt 0) { "${w}x${h}" } else { "Inconnue" }
+                    width = $w
+                    height = $h
+                    refresh_rate = $hz
+                    is_primary = ($i -eq 0)
+                }
+            }
+        } else {
+            $idx = 0
+            foreach ($vc in $vcs) {
+                $displayList += [PSCustomObject]@{
+                    name = if ($vc.Name) { $vc.Name } else { "Écran $($idx + 1)" }
+                    resolution = "$($vc.CurrentHorizontalResolution)x$($vc.CurrentVerticalResolution)"
+                    width = [int]$vc.CurrentHorizontalResolution
+                    height = [int]$vc.CurrentVerticalResolution
+                    refresh_rate = [int]$vc.CurrentRefreshRate
+                    is_primary = ($idx -eq 0)
+                }
+                $idx++
+            }
         }
         if (-not $displayMode) {
             $displayMode = if ($displayList.Count -gt 1) { "Multi-écrans" } elseif ($displayList.Count -eq 1) { "Écran unique" } else { "" }

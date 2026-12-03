@@ -228,7 +228,32 @@ fn get_process_name(hwnd: isize) -> Option<String> {
 pub fn list_windows(locked_apps: &[String], allow_virtual_desktop: bool) -> anyhow::Result<Vec<WindowInfo>> {
     let mut out = Vec::new();
 
-    if let Some(id) = crate::input::desktop::desktop_window(false) {
+    let monitors = crate::input::desktop::enumerate_monitors();
+    if !monitors.is_empty() {
+        let multi = monitors.len() > 1;
+        for mon in &monitors {
+            let title = if !multi {
+                format!("Main desktop — full view ({}×{})", mon.width, mon.height)
+            } else if mon.is_primary {
+                format!(
+                    "Main desktop — Écran {} ({}×{} · Principal)",
+                    mon.index + 1,
+                    mon.width,
+                    mon.height
+                )
+            } else {
+                format!("Écran {} — full view ({}×{})", mon.index + 1, mon.width, mon.height)
+            };
+            out.push(WindowInfo {
+                id: mon.id,
+                title,
+                locked: false,
+                is_virtual: false,
+                is_desktop: true,
+                context: "desktop".into(),
+            });
+        }
+    } else if let Some(id) = crate::input::desktop::desktop_window(false) {
         out.push(WindowInfo {
             id,
             title: "Main desktop — full view".into(),
@@ -358,8 +383,11 @@ pub fn start(
     if crate::input::desktop::is_desktop_window(hwnd) {
         let desktop = crate::input::desktop::virtual_desktop_for_window(hwnd);
         if desktop.is_none() {
-            // Bureau principal : capture WGC plein écran sur le moniteur principal
-            if let Ok(monitor) = Monitor::primary() {
+            // Bureau principal (écran 1, 2, 3...) : capture WGC plein écran sur le moniteur ciblé
+            let target_monitor = crate::input::desktop::monitor_for_window(hwnd)
+                .map(|m| Monitor::from_raw_hmonitor(m.hmonitor as *mut core::ffi::c_void))
+                .or_else(|| Monitor::primary().ok());
+            if let Some(monitor) = target_monitor {
                 let settings = Settings::new(
                     monitor,
                     cursor,

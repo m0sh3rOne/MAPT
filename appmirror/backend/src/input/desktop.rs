@@ -2,12 +2,101 @@
 
 use std::sync::Mutex;
 use windows::core::w;
-use windows::Win32::Foundation::GENERIC_ALL;
+use windows::Win32::Foundation::{BOOL, GENERIC_ALL, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+};
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, GetThreadDesktop, HDESK, OpenDesktopW, SetThreadDesktop, DESKTOP_CONTROL_FLAGS,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+
+const MONITORINFOF_PRIMARY_FLAG: u32 = 1;
+const MONITOR_ID_BASE: isize = -1000;
+
+#[derive(Debug, Clone)]
+pub struct MonitorEntry {
+    pub index: usize,
+    pub id: isize,
+    pub hmonitor: isize,
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    pub is_primary: bool,
+}
+
+/// Énumère tous les écrans physiques actifs du bureau principal.
+/// L'écran principal est toujours placé en premier (index 0) et conserve
+/// l'ID `desktop_window(false)` pour compatibilité. Les écrans secondaires
+/// reçoivent des IDs synthétiques négatifs (`-1001`, `-1002`, ...).
+pub fn enumerate_monitors() -> Vec<MonitorEntry> {
+    unsafe extern "system" fn enum_proc(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(data.0 as *mut Vec<MonitorEntry>);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            let rc = info.rcMonitor;
+            let width = (rc.right - rc.left).max(1);
+            let height = (rc.bottom - rc.top).max(1);
+            let is_primary = (info.dwFlags & MONITORINFOF_PRIMARY_FLAG) != 0;
+            list.push(MonitorEntry {
+                index: 0,
+                id: 0,
+                hmonitor: hmon.0 as isize,
+                left: rc.left,
+                top: rc.top,
+                width,
+                height,
+                is_primary,
+            });
+        }
+        BOOL(1)
+    }
+
+    let mut monitors: Vec<MonitorEntry> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(enum_proc),
+            LPARAM(&mut monitors as *mut Vec<MonitorEntry> as isize),
+        );
+    }
+
+    // Principal en premier, puis tri gauche -> droite, haut -> bas
+    monitors.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.left.cmp(&b.left))
+            .then_with(|| a.top.cmp(&b.top))
+    });
+
+    let main_hwnd = desktop_window(false).unwrap_or(MONITOR_ID_BASE);
+    for (idx, m) in monitors.iter_mut().enumerate() {
+        m.index = idx;
+        m.id = if idx == 0 {
+            main_hwnd
+        } else {
+            MONITOR_ID_BASE - (idx as isize)
+        };
+    }
+
+    monitors
+}
+
+/// Retourne les informations du moniteur correspondant à un ID de cible bureau.
+pub fn monitor_for_window(hwnd: isize) -> Option<MonitorEntry> {
+    enumerate_monitors().into_iter().find(|m| m.id == hwnd)
+}
 
 static VIRTUAL_DESKTOP: Mutex<Option<isize>> = Mutex::new(None);
 
@@ -81,9 +170,10 @@ pub fn is_desktop_window(hwnd: isize) -> bool {
     desktop_window_kind(hwnd).is_some()
 }
 
-/// `Some(false)` = bureau principal, `Some(true)` = bureau virtuel appMirror.
+/// `Some(false)` = bureau principal (écran 1 ou secondaire), `Some(true)` = bureau virtuel appMirror.
 pub fn desktop_window_kind(hwnd: isize) -> Option<bool> {
     if desktop_window(false) == Some(hwnd) { return Some(false); }
+    if hwnd <= MONITOR_ID_BASE && monitor_for_window(hwnd).is_some() { return Some(false); }
     if desktop_window(true) == Some(hwnd) { return Some(true); }
     None
 }
