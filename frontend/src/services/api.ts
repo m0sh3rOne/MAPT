@@ -613,6 +613,21 @@ export const api = {
   }> => {
     const res = await apiClient.post('/admin/network/netplan/restore');
     return res.data;
+  },
+
+  // Agent Versioning & Upgrade
+  getServerAgentVersion: async (): Promise<{ version: string }> => {
+    const res = await apiClient.get('/admin/devices/agent-version');
+    return res.data;
+  },
+  upgradeDeviceAgent: async (deviceId: string): Promise<{
+    success: boolean;
+    deployment_id: string;
+    target_version: string;
+    message: string;
+  }> => {
+    const res = await apiClient.post(`/admin/devices/${deviceId}/upgrade-agent`);
+    return res.data;
   }
 };
 

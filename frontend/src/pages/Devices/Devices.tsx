@@ -31,12 +31,50 @@ import {
 } from 'lucide-react';
 import { WolResult, Device } from '../../types';
 import { useResizableColumns } from '../../hooks/useResizableColumns';
+import { Icon } from '../../components/common/Icon';
 
 export const Devices: React.FC = () => {
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE' | 'UNAPPROVED'>('ALL');
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
+  const [upgradeState, setUpgradeState] = useState<Record<string, 'pending' | 'sent'>>({});
+
+  const { data: serverAgentInfo } = useQuery({
+    queryKey: ['server-agent-version'],
+    queryFn: api.getServerAgentVersion,
+    staleTime: 60000,
+  });
+  const latestAgentVersion = (serverAgentInfo?.version || '').replace(/^v/i, '').trim();
+
+  const upgradeAgentMutation = useMutation({
+    mutationFn: (deviceId: string) => api.upgradeDeviceAgent(deviceId),
+    onMutate: (deviceId) => {
+      setUpgradeState((prev) => ({ ...prev, [deviceId]: 'pending' }));
+    },
+    onSuccess: (_data, deviceId) => {
+      setUpgradeState((prev) => ({ ...prev, [deviceId]: 'sent' }));
+      queryClient.invalidateQueries({ queryKey: ['deployments'] });
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ['devices'] });
+      }, 8000);
+      setTimeout(() => {
+        setUpgradeState((prev) => {
+          const next = { ...prev };
+          delete next[deviceId];
+          return next;
+        });
+      }, 20000);
+    },
+    onError: (err: any, deviceId) => {
+      setUpgradeState((prev) => {
+        const next = { ...prev };
+        delete next[deviceId];
+        return next;
+      });
+      alert("Erreur lors de la mise à jour de l'agent : " + (err.response?.data?.detail || err.message));
+    },
+  });
 
   // Resizable columns
   const { getColStyle, ResizeHandle } = useResizableColumns<'hostname' | 'os' | 'agent_version' | 'last_seen' | 'status' | 'actions'>(
@@ -44,8 +82,8 @@ export const Devices: React.FC = () => {
     {
       hostname: 280,
       os: 260,
-      agent_version: 130,
-      last_seen: 180,
+      agent_version: 205,
+      last_seen: 185,
       status: 140,
       actions: 180,
     }
@@ -846,7 +884,14 @@ export const Devices: React.FC = () => {
                 </th>
 
                 <th style={getColStyle('agent_version')} className="px-6 py-4 relative group/th">
-                  <span>Version Agent</span>
+                  <div className="flex items-center space-x-1.5">
+                    <span>Version Agent</span>
+                    {latestAgentVersion && (
+                      <span className="text-[10px] font-mono text-emerald-400 font-normal">
+                        (v{latestAgentVersion})
+                      </span>
+                    )}
+                  </div>
                   <ResizeHandle colKey="agent_version" />
                 </th>
 
@@ -977,13 +1022,61 @@ export const Devices: React.FC = () => {
                         {osInfo.subtitle}
                       </div>
                     </td>
-                    <td className="px-6 py-4 font-mono text-xs text-slate-400">
-                      v{device.agent_version || '1.0.0'}
+                    <td className="px-6 py-4 font-mono text-xs">
+                      {(() => {
+                        const devVer = (device.agent_version || '1.0.0').replace(/^v/i, '').trim();
+                        const needsUpgrade = Boolean(latestAgentVersion && devVer !== latestAgentVersion);
+                        const upState = upgradeState[device.id];
+                        return (
+                          <div className="flex items-center flex-wrap gap-2">
+                            <span className={needsUpgrade ? 'text-amber-400 font-semibold' : 'text-emerald-400'}>
+                              v{devVer}
+                            </span>
+                            {needsUpgrade && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  upgradeAgentMutation.mutate(device.id);
+                                }}
+                                disabled={upState === 'pending' || upState === 'sent'}
+                                title={`Mettre à jour l'agent vers v${latestAgentVersion} sur ${device.hostname}`}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider border transition-colors ${
+                                  upState === 'sent'
+                                    ? 'border-emerald-600/50 bg-emerald-500/10 text-emerald-400'
+                                    : 'border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400'
+                                } disabled:opacity-60`}
+                              >
+                                <Icon
+                                  name={upState === 'sent' ? 'check' : 'system_update_alt'}
+                                  size={13}
+                                />
+                                <span>
+                                  {upState === 'pending'
+                                    ? 'Envoi...'
+                                    : upState === 'sent'
+                                    ? 'Envoyé'
+                                    : 'Upgrade Agent'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
-                    <td className="px-6 py-4 text-xs text-slate-400">
-                      {device.last_seen_at
-                        ? new Date(device.last_seen_at).toLocaleTimeString()
-                        : 'Jamais'}
+                    <td className="px-6 py-4 font-mono text-xs text-slate-400 tabular-nums">
+                      {device.last_seen_at ? (
+                        <div className="leading-tight">
+                          <div className="text-slate-200">
+                            {new Date(device.last_seen_at).toLocaleDateString('fr-FR')}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {new Date(device.last_seen_at).toLocaleTimeString('fr-FR')}
+                          </div>
+                        </div>
+                      ) : (
+                        'Jamais'
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       {isUnapproved ? (

@@ -2,12 +2,26 @@ package config
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 )
+
+//go:embed version.txt
+var embeddedVersion string
+
+// BinaryVersion retourne la version compilée dans le binaire mapt-agent.exe (source unique: version.txt).
+func BinaryVersion() string {
+	v := strings.TrimSpace(embeddedVersion)
+	if v == "" {
+		return "1.1.0"
+	}
+	return v
+}
 
 type Config struct {
 	ServerURL         string `json:"server_url"`
@@ -30,7 +44,7 @@ func DefaultConfig() *Config {
 		PollInterval:      30,
 		HeartbeatInterval: 30,
 		InventoryInterval: 3600,
-		AgentVersion:      "1.0.0",
+		AgentVersion:      BinaryVersion(),
 		configPath:        "mapt-agent-config.json",
 	}
 }
@@ -62,6 +76,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if cfg.DeviceUUID == "" {
 		cfg.DeviceUUID = uuid.New().String()
+		_ = cfg.Save()
+	}
+	// Toujours aligner AgentVersion sur la version réelle du binaire compilé
+	if binVer := BinaryVersion(); cfg.AgentVersion != binVer {
+		cfg.AgentVersion = binVer
 		_ = cfg.Save()
 	}
 	cfg.configPath = path

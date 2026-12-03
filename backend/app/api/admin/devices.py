@@ -39,6 +39,135 @@ async def list_devices(
     return await service.get_all_devices()
 
 
+def _read_server_agent_version() -> str:
+    import os
+    for p in (
+        "/agent/internal/config/version.txt",
+        os.path.join(os.path.dirname(__file__), "../../../../agent/internal/config/version.txt"),
+    ):
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    v = f.read().strip()
+                    if v:
+                        return v
+            except Exception:
+                pass
+    return "1.1.0"
+
+
+@router.get("/agent-version")
+async def get_server_agent_version(
+    current_user: User = Depends(get_current_user),
+):
+    """Retourne la version courante du binaire mapt-agent.exe disponible sur le serveur."""
+    return {"version": _read_server_agent_version()}
+
+
+@router.post("/{device_id}/upgrade-agent")
+async def upgrade_device_agent(
+    device_id: UUID,
+    request: Request,
+    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.ADMINISTRATOR, UserRole.OPERATOR)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Déclenche immédiatement la mise à jour (Self Update) du binaire mapt-agent.exe sur une machine."""
+    from app.services.deployment_service import DeploymentService
+    from app.schemas.deployment import DeploymentCreate
+
+    dev_service = DeviceService(db)
+    device = await dev_service.get_device_by_id(device_id)
+    target_version = _read_server_agent_version()
+
+    origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+    fallback_url = f"{origin}/api/v1/agent/download/windows"
+
+    self_update_ps = f'''$ErrorActionPreference = "Stop"
+Write-Host "Updating local MAPT agent binary to v{target_version}..."
+
+try {{ [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192 }} catch {{}}
+
+$serverUrl = ""
+foreach ($cfgPath in @("C:\\ProgramData\\MAPT\\mapt-agent-config.json", "C:\\Program Files\\MAPT\\mapt-agent-config.json")) {{
+    if (Test-Path $cfgPath) {{
+        try {{
+            $agentCfg = Get-Content -Path $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($agentCfg.server_url) {{
+                $serverUrl = $agentCfg.server_url.TrimEnd('/')
+                break
+            }}
+        }} catch {{}}
+    }}
+}}
+
+$candidateUrls = @()
+if ($serverUrl) {{
+    $candidateUrls += "$serverUrl/agent/download/windows"
+}}
+$candidateUrls += "{fallback_url}"
+$candidateUrls = $candidateUrls | Select-Object -Unique
+
+$tempAgent = "C:\\ProgramData\\MAPT\\mapt-agent-update.exe"
+New-Item -ItemType Directory -Force -Path "C:\\ProgramData\\MAPT" | Out-Null
+Remove-Item -Path $tempAgent -Force -ErrorAction SilentlyContinue
+
+$downloaded = $false
+$lastError = ""
+foreach ($url in $candidateUrls) {{
+    try {{
+        Write-Host "Downloading agent from $url ..."
+        Invoke-WebRequest -Uri $url -OutFile $tempAgent -UseBasicParsing -TimeoutSec 30
+        if ((Test-Path $tempAgent) -and ((Get-Item $tempAgent).Length -gt 1000000)) {{
+            $downloaded = $true
+            break
+        }}
+    }} catch {{
+        $lastError = $_.Exception.Message
+        Write-Host "Attempt failed ($url): $lastError"
+    }}
+}}
+
+if ($downloaded) {{
+    $size = (Get-Item $tempAgent).Length
+    Write-Host "Downloaded update successfully ($size bytes)."
+    $updateScript = "C:\\ProgramData\\MAPT\\apply_update.bat"
+    $batContent = @"
+@echo off
+timeout /t 2 /nobreak >nul
+net stop mapt-agent >nul 2>&1
+copy /Y "$tempAgent" "C:\\Program Files\\MAPT\\mapt-agent.exe" >nul
+del "$tempAgent" >nul 2>&1
+net start mapt-agent >nul 2>&1
+"@
+    Set-Content -Path $updateScript -Value $batContent -Encoding ASCII
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$updateScript`"" -WindowStyle Hidden
+    Write-Host "Update to v{target_version} scheduled via batch wrapper."
+    exit 0
+}} else {{
+    Write-Error "Failed to download update from all candidate URLs. Last error: $lastError"
+    exit 1
+}}
+'''
+
+    dep_service = DeploymentService(db)
+    dep = await dep_service.create_deployment(
+        data=DeploymentCreate(
+            name=f"Upgrade Agent v{target_version} - {device.hostname}",
+            deployment_type="powershell",
+            custom_command=self_update_ps,
+            target_device_ids=[device.id],
+        ),
+        user_id=current_user.id,
+        ip_address=request.client.host if request.client else None,
+    )
+    return {
+        "success": True,
+        "deployment_id": str(dep.id),
+        "target_version": target_version,
+        "message": f"Mise à jour de l'agent vers v{target_version} envoyée à {device.hostname}.",
+    }
+
+
 @router.get("/{device_id}", response_model=DeviceResponse)
 async def get_device(
     device_id: UUID,
