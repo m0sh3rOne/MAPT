@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -909,9 +910,29 @@ $res | ConvertTo-Json -Depth 4 -Compress
 	}
 }
 
-func GetPrimaryIP() string {
-	// Try connecting via UDP route lookup to common external hosts
-	for _, target := range []string{"8.8.8.8:80", "1.1.1.1:80", "9.9.9.9:80"} {
+// GetPrimaryIPForServer détermine l'adresse IPv4 locale utilisée pour joindre le serveur MAPT.
+// Cela évite de remonter l'IP d'un tunnel VPN tiers (ex: OpenVPN) qui porte la route vers 8.8.8.8.
+func GetPrimaryIPForServer(serverURL string) string {
+	targets := make([]string, 0, 4)
+	if serverURL != "" {
+		if u, err := url.Parse(serverURL); err == nil && u.Host != "" {
+			host := u.Hostname()
+			port := u.Port()
+			if port == "" {
+				if u.Scheme == "https" {
+					port = "443"
+				} else {
+					port = "80"
+				}
+			}
+			if host != "" && host != "localhost" && host != "127.0.0.1" {
+				targets = append(targets, net.JoinHostPort(host, port))
+			}
+		}
+	}
+	targets = append(targets, "8.8.8.8:80", "1.1.1.1:80", "9.9.9.9:80")
+
+	for _, target := range targets {
 		if conn, err := net.DialTimeout("udp", target, 800*time.Millisecond); err == nil {
 			localAddr := conn.LocalAddr().(*net.UDPAddr)
 			conn.Close()
@@ -944,6 +965,10 @@ func GetPrimaryIP() string {
 	}
 
 	return "127.0.0.1"
+}
+
+func GetPrimaryIP() string {
+	return GetPrimaryIPForServer("")
 }
 
 func GetPrimaryMAC() string {

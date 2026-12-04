@@ -36,7 +36,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.logger.Info("Starting MAPT Windows Agent v%s (Device UUID: %s)...", r.cfg.AgentVersion, r.cfg.DeviceUUID)
 
 	hostname, _ := os.Hostname()
-	primaryIP := inventory.GetPrimaryIP()
+	primaryIP := inventory.GetPrimaryIPForServer(r.cfg.ServerURL)
 
 	// 1. Enrôlement initial si nécessaire (avec retry automatique sans couper le service)
 	for !r.cfg.IsEnrolled() {
@@ -96,7 +96,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				return
 			case <-hbTicker.C:
 				currHost, _ := os.Hostname()
-				currIP := inventory.GetPrimaryIP()
+				currIP := inventory.GetPrimaryIPForServer(r.cfg.ServerURL)
 				currMAC := inventory.GetPrimaryMAC()
 				cap, dispVer, bld, _ := inventory.GetOSInfo()
 				if err := r.client.Heartbeat(currHost, currIP, cap, dispVer, bld, currMAC); err != nil {

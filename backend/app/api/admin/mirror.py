@@ -661,9 +661,27 @@ async def mirror_websocket_proxy(
         except HTTPException:
             await websocket.close(code=4404, reason="Machine introuvable.")
             return
+        inventory = await dev_service.get_device_inventory(device_id)
 
-    target_ip = device.ip_address
-    if not target_ip or target_ip.startswith("127.") or target_ip.startswith("172.18."):
+    # Construire la liste ordonnée des IP candidates (IP principale + autres IPv4 LAN physiques de l'inventaire)
+    candidate_ips: list[str] = []
+    if device.ip_address and not device.ip_address.startswith(("127.", "172.18.", "169.254.")):
+        candidate_ips.append(device.ip_address)
+    if inventory and inventory.network_interfaces:
+        for nif in inventory.network_interfaces:
+            if not isinstance(nif, dict):
+                continue
+            p_ip = str(nif.get("primary_ip") or "").split("/")[0].strip()
+            if p_ip and not p_ip.startswith(("127.", "172.18.", "169.254.", "fe80")) and ":" not in p_ip:
+                if p_ip not in candidate_ips:
+                    candidate_ips.append(p_ip)
+            for addr in (nif.get("ip_addresses") or []):
+                a_ip = str(addr).split("/")[0].strip()
+                if a_ip and not a_ip.startswith(("127.", "172.18.", "169.254.", "fe80")) and ":" not in a_ip:
+                    if a_ip not in candidate_ips:
+                        candidate_ips.append(a_ip)
+
+    if not candidate_ips:
         await websocket.close(code=4400, reason="Adresse IP de la machine cible indisponible.")
         return
 
@@ -673,16 +691,44 @@ async def mirror_websocket_proxy(
     stored_password = cfg.get("web_password") or ""
 
     await websocket.accept()
-    target_ws_url = f"ws://{target_ip}:{port}/ws"
 
+    upstream = None
+    last_exc: Exception | None = None
+    connected_url = ""
+    for cand_ip in candidate_ips:
+        cand_url = f"ws://{cand_ip}:{port}/ws"
+        try:
+            upstream = await websockets.connect(
+                cand_url,
+                max_size=25 * 1024 * 1024,
+                ping_interval=20,
+                ping_timeout=20,
+                open_timeout=4,
+            )
+            connected_url = cand_url
+            break
+        except Exception as exc:
+            last_exc = exc
+            logger.warning(f"Tentative proxy AppMirror vers {cand_url} échouée: {exc}")
+
+    if upstream is None:
+        logger.warning(f"Connexion proxy AppMirror impossible sur toutes les IP {candidate_ips}: {last_exc}")
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "error",
+                "message": f"Impossible de joindre AppMirror sur {', '.join(candidate_ips)}:{port}. Vérifiez qu'AppMirror est démarré et accessible."
+            }))
+        except Exception:
+            pass
+        try:
+            await websocket.close(code=1011, reason="AppMirror unreachable")
+        except Exception:
+            pass
+        return
+
+    target_ws_url = connected_url
     try:
-        async with websockets.connect(
-            target_ws_url,
-            max_size=25 * 1024 * 1024,
-            ping_interval=20,
-            ping_timeout=20,
-            open_timeout=5,
-        ) as upstream:
+        async with upstream:
 
             manual_auth: dict = {}
 
