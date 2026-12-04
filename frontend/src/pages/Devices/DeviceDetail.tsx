@@ -176,8 +176,92 @@ export const DeviceDetail: React.FC = () => {
     );
   };
   const [activeModal, setActiveModal] = useState<
-    'restart' | 'shutdown' | 'rename' | 'message' | 'script' | 'package' | 'logon' | 'uninstall_software' | 'create_user' | 'delete_user' | 'appmirror' | null
+    'restart' | 'shutdown' | 'rename' | 'message' | 'script' | 'package' | 'logon' | 'uninstall_software' | 'create_user' | 'delete_user' | 'change_password' | 'appmirror' | null
   >(null);
+
+  // Change local user password modal state
+  const [pwdUsername, setPwdUsername] = useState<string>('');
+  const [pwdNew, setPwdNew] = useState<string>('');
+  const [pwdConfirm, setPwdConfirm] = useState<string>('');
+  const [pwdShow, setPwdShow] = useState<boolean>(false);
+  const [pwdEnableAccount, setPwdEnableAccount] = useState<boolean>(false);
+  const [pwdNeverExpires, setPwdNeverExpires] = useState<boolean>(true);
+  const [pwdError, setPwdError] = useState<string | null>(null);
+
+  const toUtf8Base64 = (str: string) => {
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    bytes.forEach((b) => { binary += String.fromCharCode(b); });
+    return btoa(binary);
+  };
+
+  const handleChangeUserPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!device) return;
+    setPwdError(null);
+    if (!pwdUsername.trim()) {
+      setPwdError("Nom d'utilisateur manquant.");
+      return;
+    }
+    if (!pwdNew) {
+      setPwdError('Veuillez saisir un nouveau mot de passe.');
+      return;
+    }
+    if (pwdNew !== pwdConfirm) {
+      setPwdError('Les mots de passe ne correspondent pas.');
+      return;
+    }
+
+    const uB64 = toUtf8Base64(pwdUsername.trim());
+    const pB64 = toUtf8Base64(pwdNew);
+    const enableFlag = pwdEnableAccount ? '$true' : '$false';
+    const neverExpFlag = pwdNeverExpires ? '$true' : '$false';
+
+    const psScript = `$ErrorActionPreference = "Stop"
+$u = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("${uB64}"))
+$p = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("${pB64}"))
+Write-Output "[MAPT] Modification du mot de passe pour le compte local '$u'..."
+try {
+    $sec = ConvertTo-SecureString -String $p -AsPlainText -Force
+    Set-LocalUser -Name $u -Password $sec -PasswordNeverExpires ${neverExpFlag}
+    if (${enableFlag}) {
+        Enable-LocalUser -Name $u
+        Write-Output "[MAPT] Compte '$u' activé."
+    }
+    Write-Output "[MAPT] Mot de passe modifié avec succès pour '$u'."
+    exit 0
+} catch {
+    Write-Output "[MAPT] Set-LocalUser a échoué ($($_.Exception.Message)), tentative via net.exe..."
+    $out = & net.exe user "$u" "$p" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Échec de modification du mot de passe pour '$u' : $out"
+        exit 1
+    }
+    if (${enableFlag}) {
+        & net.exe user "$u" /active:yes | Out-Null
+    }
+    Write-Output "[MAPT] Mot de passe modifié avec succès via net.exe pour '$u'."
+    exit 0
+}`;
+
+    createActionMutation.mutate(
+      {
+        name: `Changer mot de passe (${pwdUsername.trim()}) - ${device.hostname}`,
+        deployment_type: 'command',
+        custom_command: psScript,
+        target_device_ids: [device.id],
+      },
+      {
+        onSuccess: () => {
+          setPwdNew('');
+          setPwdConfirm('');
+          setPwdError(null);
+          setActiveModal(null);
+          alert(`Ordre de modification du mot de passe pour '${pwdUsername.trim()}' envoyé à ${device.hostname}.`);
+        },
+      }
+    );
+  };
 
   // AppMirror Quick Action modal state
   const [mirrorMode, setMirrorMode] = useState<'headless' | 'gui'>('headless');
@@ -3339,6 +3423,33 @@ Write-Output "Operation terminee avec succes pour '$u'."
                                 <div className="flex items-center justify-end space-x-2">
                                   <button
                                     onClick={() => {
+                                      setPwdUsername(u.name);
+                                      setPwdNew('');
+                                      setPwdConfirm('');
+                                      setPwdShow(false);
+                                      setPwdEnableAccount(!u.enabled);
+                                      setPwdNeverExpires(true);
+                                      setPwdError(null);
+                                      setActiveModal('change_password');
+                                    }}
+                                    disabled={isDomain}
+                                    className={`p-1.5 rounded-lg border transition inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                      isDomain
+                                        ? 'bg-slate-800/40 text-slate-600 border-slate-800 cursor-not-allowed opacity-50'
+                                        : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/20'
+                                    }`}
+                                    title={
+                                      isDomain
+                                        ? 'Compte de domaine Active Directory — modifier sur le contrôleur de domaine'
+                                        : `Modifier le mot de passe du compte local ${u.name}`
+                                    }
+                                  >
+                                    <Icon name="key" size={14} />
+                                    <span>Mot de passe</span>
+                                  </button>
+
+                                  <button
+                                    onClick={() => {
                                       if (confirm(`Lancer la sauvegarde complète du profil Windows de '${u.name}' sur MAPT ?`)) {
                                         api.triggerProfileBackup({
                                           device_id: device.id,
@@ -6097,6 +6208,118 @@ Write-Output "Operation terminee avec succes pour '$u'."
                 >
                   {updateMaptNameMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Enregistrer le nom</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: MODIFIER LE MOT DE PASSE D'UN COMPTE LOCAL */}
+      {activeModal === 'change_password' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="bg-surface border border-line max-w-md w-full p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-line">
+              <div className="flex items-center space-x-2.5">
+                <Icon name="key" size={20} className="text-amber-500" />
+                <div>
+                  <h3 className="text-sm font-mono font-bold uppercase text-ink">
+                    Modifier le mot de passe
+                  </h3>
+                  <p className="text-xs font-mono text-ink-muted">
+                    {device.hostname}\{pwdUsername}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="text-ink-muted hover:text-ink"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            {pwdError && (
+              <div className="bg-rose-500/10 border border-rose-500/40 text-rose-500 px-3 py-2 text-xs font-mono">
+                {pwdError}
+              </div>
+            )}
+
+            <form onSubmit={handleChangeUserPassword} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-mono uppercase text-ink-secondary mb-1">
+                  Nouveau mot de passe *
+                </label>
+                <div className="relative">
+                  <input
+                    type={pwdShow ? 'text' : 'password'}
+                    value={pwdNew}
+                    onChange={(e) => setPwdNew(e.target.value)}
+                    required
+                    autoFocus
+                    className="w-full bg-canvas border border-line-strong focus:border-accent px-3 py-2 pr-10 text-sm font-mono text-ink outline-none"
+                    placeholder="Nouveau mot de passe"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPwdShow((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
+                    title={pwdShow ? 'Masquer' : 'Afficher'}
+                  >
+                    <Icon name={pwdShow ? 'visibility_off' : 'visibility'} size={16} />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono uppercase text-ink-secondary mb-1">
+                  Confirmer le mot de passe *
+                </label>
+                <input
+                  type={pwdShow ? 'text' : 'password'}
+                  value={pwdConfirm}
+                  onChange={(e) => setPwdConfirm(e.target.value)}
+                  required
+                  className="w-full bg-canvas border border-line-strong focus:border-accent px-3 py-2 text-sm font-mono text-ink outline-none"
+                  placeholder="Confirmer le mot de passe"
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center space-x-2 text-xs text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pwdNeverExpires}
+                    onChange={(e) => setPwdNeverExpires(e.target.checked)}
+                  />
+                  <span>Le mot de passe n'expire jamais</span>
+                </label>
+                <label className="flex items-center space-x-2 text-xs text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pwdEnableAccount}
+                    onChange={(e) => setPwdEnableAccount(e.target.checked)}
+                  />
+                  <span>Activer le compte s'il est désactivé</span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="px-3.5 py-2 border border-line-strong text-xs font-mono uppercase text-ink-secondary hover:text-ink"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={!pwdNew || !pwdConfirm || createActionMutation.isPending}
+                  className="flex items-center space-x-1.5 px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-mono font-semibold uppercase disabled:opacity-50"
+                >
+                  <Icon name="key" size={15} />
+                  <span>{createActionMutation.isPending ? 'Envoi...' : 'Appliquer'}</span>
                 </button>
               </div>
             </form>
