@@ -85,8 +85,10 @@ echo -e "   Ce jeton secret est partagé avec vos machines Windows lors de leur 
 read -rp "$(echo -e "${BOLD}   Entrez votre Passphrase [défaut généré: ${SUGGESTED_TOKEN}] : ${NC}")" ENROLL_TOKEN
 ENROLL_TOKEN=${ENROLL_TOKEN:-$SUGGESTED_TOKEN}
 
-# E. Génération de la clé secrète JWT
+# E. Génération des secrets aléatoires
 JWT_SECRET=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 48 2>/dev/null || echo "mapt_super_secret_jwt_key_for_production_$(date +%s)")
+PG_PASS=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 32 2>/dev/null || echo "mapt_db_$(date +%s)")
+MINIO_PASS=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 32 2>/dev/null || echo "mapt_minio_$(date +%s)")
 
 # F. Écriture du fichier .env pour Docker Compose
 ENV_FILE="$DIR/infrastructure/.env"
@@ -95,6 +97,7 @@ cat <<EOF > "$ENV_FILE"
 #   MAPT — Production Environment Configuration (Généré automatiquement)
 # ==============================================================================
 SECRET_KEY=${JWT_SECRET}
+ACCESS_TOKEN_EXPIRE_MINUTES=30
 DEFAULT_ENROLLMENT_TOKEN=${ENROLL_TOKEN}
 
 INITIAL_ADMIN_USERNAME=${ADMIN_USERNAME}
@@ -103,10 +106,10 @@ INITIAL_ADMIN_EMAIL=${ADMIN_EMAIL}
 
 POSTGRES_DB=mapt
 POSTGRES_USER=mapt
-POSTGRES_PASSWORD=mapt_db_pass_2026
+POSTGRES_PASSWORD=${PG_PASS}
 
-MINIO_ROOT_USER=minioadmin
-MINIO_ROOT_PASSWORD=minioadmin
+MINIO_ROOT_USER=maptminio
+MINIO_ROOT_PASSWORD=${MINIO_PASS}
 EOF
 
 chmod 600 "$ENV_FILE"
@@ -131,7 +134,7 @@ echo ""
 # ==============================================================================
 echo -e "${BLUE}[1/5] Mise à jour des dépôts et installation des paquets prérequis...${NC}"
 apt-get update -y
-apt-get install -y curl wget git gnupg ca-certificates lsb-release golang-go
+apt-get install -y curl wget git gnupg ca-certificates lsb-release golang-go openssl python3-yaml
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -167,9 +170,12 @@ if [ -f "$DIR/scripts/build-appmirror.sh" ]; then
 fi
 
 # ==============================================================================
-#   DÉMARRAGE DES CONTENEURS DOCKER COMPOSE
+#   SÉCURITÉ HÔTE (TLS HTTPS, NETPLAN HELPER) & DÉMARRAGE DES CONTENEURS
 # ==============================================================================
-echo -e "${BLUE}[4/5] Lancement des conteneurs MAPT (Docker Compose)...${NC}"
+echo -e "${BLUE}[4/5] Configuration TLS HTTPS / sécurité hôte et lancement des conteneurs MAPT...${NC}"
+if [ -f "$DIR/scripts/setup-host-security.sh" ]; then
+    MAPT_DIR="$DIR" bash "$DIR/scripts/setup-host-security.sh"
+fi
 cd "$DIR/infrastructure"
 
 # Détection de la commande docker compose
@@ -197,10 +203,9 @@ echo -e "${GREEN}${BOLD}  🎉  SERVEUR MAPT INSTALLÉ ET DÉPLOYÉ AVEC SUCCÈS
 echo -e "${GREEN}${BOLD}================================================================================${NC}"
 echo ""
 echo -e "${CYAN}${BOLD}🌐 ACCÈS AUX SERVICES :${NC}"
-echo -e "  - Interface Web (Dashboard)  : ${BOLD}http://$SERVER_IP${NC}"
-echo -e "  - API REST Backend           : ${BOLD}http://$SERVER_IP/api/v1${NC}"
-echo -e "  - Documentation Swagger      : ${BOLD}http://$SERVER_IP/api/v1/docs${NC}"
-echo -e "  - Stockage MinIO Console     : ${BOLD}http://$SERVER_IP:9001${NC} (minioadmin / minioadmin)"
+echo -e "  - Interface Web (HTTPS)      : ${BOLD}https://$SERVER_IP${NC}"
+echo -e "  - API REST Backend           : ${BOLD}https://$SERVER_IP/api/v1${NC}"
+echo -e "  - Documentation Swagger      : ${BOLD}https://$SERVER_IP/api/v1/docs${NC}"
 echo ""
 echo -e "${CYAN}${BOLD}🔑 IDENTIFIANTS ADMINISTRATEUR CONFIGURÉS :${NC}"
 echo -e "  - Utilisateur : ${BOLD}${ADMIN_USERNAME}${NC}"

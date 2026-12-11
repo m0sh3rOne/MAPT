@@ -48,6 +48,10 @@ echo "[*] Vérification du certificat TLS HTTPS (${SSL_DIR})..."
 mkdir -p "${SSL_DIR}"
 chmod 755 "${SSL_DIR}"
 
+if ! command -v openssl >/dev/null 2>&1; then
+    apt-get update -qq && apt-get install -y -qq openssl >/dev/null 2>&1 || true
+fi
+
 if [ ! -f "${SSL_DIR}/mapt.crt" ] || [ ! -f "${SSL_DIR}/mapt.key" ]; then
     HOST_IPS=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^172\.1[78]\.' | grep -v '^127\.' || true)
     SAN="DNS:localhost,IP:127.0.0.1"
@@ -65,6 +69,11 @@ if [ ! -f "${SSL_DIR}/mapt.crt" ] || [ ! -f "${SSL_DIR}/mapt.key" ]; then
     echo "[+] Certificat TLS généré dans ${SSL_DIR}."
 else
     echo "[+] Certificat TLS existant conservé dans ${SSL_DIR}."
+fi
+
+# Si le pare-feu UFW est actif, autoriser le port HTTPS 443
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 443/tcp >/dev/null 2>&1 || true
 fi
 
 echo "[*] Vérification du fichier de secrets ${MAPT_DIR}/infrastructure/.env (0600)..."

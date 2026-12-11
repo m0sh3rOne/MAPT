@@ -84,7 +84,11 @@ if [ -f "$DIR/scripts/build-appmirror.sh" ]; then
 fi
 
 echo ""
-echo -e "${BLUE}[3/5] 🐳 Reconstruction et redémarrage des conteneurs Docker...${NC}"
+echo -e "${BLUE}[3/5] 🔐 Sécurité hôte (TLS HTTPS, .env 0600, netplan-helper) & conteneurs Docker...${NC}"
+
+if [ -f "$DIR/scripts/setup-host-security.sh" ]; then
+    MAPT_DIR="$DIR" bash "$DIR/scripts/setup-host-security.sh"
+fi
 
 COMPOSE_FILE="$DIR/infrastructure/docker-compose.yml"
 if [ ! -f "$COMPOSE_FILE" ]; then
@@ -119,8 +123,8 @@ echo -e "${GREEN}${BOLD}========================================================
 echo "    ✅  MISE À JOUR DU SERVEUR MAPT TERMINÉE AVEC SUCCÈS !                      "
 echo "================================================================================${NC}"
 echo ""
-echo -e "  🌐 Accédez à votre interface Web mise à jour :"
-echo -e "     👉  ${BOLD}http://$(hostname -I | awk '{print $1}' 2>/dev/null || echo "IP_DE_VOTRE_SERVEUR")${NC}"
+echo -e "  🌐 Accédez à votre interface Web mise à jour (HTTPS) :"
+echo -e "     👉  ${BOLD}https://$(hostname -I | awk '{print $1}' 2>/dev/null || echo "IP_DE_VOTRE_SERVEUR")${NC}"
 echo ""
 echo -e "  ⚠️  ${YELLOW}${BOLD}IMPORTANT : Videz le cache de votre navigateur (Ctrl + F5 ou Ctrl + Shift + R)${NC}"
 echo -e "      afin de charger les nouveaux scripts et composants React."
