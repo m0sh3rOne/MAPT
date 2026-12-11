@@ -60,6 +60,8 @@ La plateforme MAPT définit **5 niveaux de privilèges hiérarchiques** :
 | Modifier les rôles utilisateurs | ✅ **Super Admin** | ❌ Non | ❌ Non | ❌ Non | ❌ Non |
 | Modifier son propre mot de passe & profil | ✅ Oui | ✅ Oui | ✅ Oui | ✅ Oui | ✅ Oui |
 | Consulter le journal d'audit administratif | ✅ Oui | ✅ Oui | ❌ Non | ❌ Non | ❌ Non |
+| Authentification 2FA (TOTP) obligatoire | 🔒 **Obligatoire** | 🔒 **Obligatoire** | — Non requis | — Non requis | — Non requis |
+| Réinitialiser le 2FA d'un compte | ✅ **Super Admin** | ❌ Non | ❌ Non | ❌ Non | ❌ Non |
 
 ---
 
@@ -94,3 +96,45 @@ Toutes les opérations d'assignation de membres, de déploiement de packages, d'
 - L'adresse IP de la session (`ip_address`).
 - Le type d'action (`group_created`, `group_updated`, `deployment_created`, `device_wol`, `package_imported`, lancement/arrêt/purge AppMirror, etc.).
 - Les cibles exactes (identifiants de groupes et de machines).
+
+---
+
+## 5. Authentification 2FA (TOTP) & Procédure de Secours
+
+### A. Politique de Sécurité de Session
+- **2FA TOTP obligatoire** : les comptes **Super Administrateur** (`super_admin`) et **Administrateur** (`administrator`) doivent obligatoirement valider un code TOTP à 6 chiffres (Google Authenticator, FreeOTP, Bitwarden, Microsoft Authenticator, etc.).
+  - Lors de la première connexion (ou après une réinitialisation), l'écran de connexion affiche un **QR code** (et la clé secrète manuelle) à scanner une seule fois, puis demande le code à 6 chiffres pour activer le 2FA.
+- **Protection de session** :
+  - Le jeton JWT est stocké exclusivement dans un cookie `HttpOnly; Secure; SameSite=Strict` (jamais en `localStorage`).
+  - Expiration par défaut de **30 minutes** (`ACCESS_TOKEN_EXPIRE_MINUTES=30`), couplée à une **déconnexion automatique après 5 minutes d'inactivité** sur l'interface web.
+  - **Révocation serveur** : chaque déconnexion (`POST /api/v1/auth/logout`) ou réinitialisation 2FA incrémente `token_version` en base, invalidant immédiatement tous les jetons précédemment émis.
+  - **Anti brute-force** : après 10 échecs en 5 minutes sur `/login` ou `/2fa/verify`, l'IP est temporairement bloquée (HTTP `429 Too Many Requests`).
+
+### B. Réinitialiser le 2FA d'un Administrateur (par un Super Admin)
+Un Super Administrateur connecté peut réinitialiser le 2FA d'un autre compte via l'endpoint API dédié :
+- `POST /api/v1/auth/users/{user_id}/reset-2fa`
+- Le secret TOTP est effacé, les sessions actives du compte sont révoquées et un nouveau QR code sera demandé à la prochaine connexion.
+
+### C. Procédure de Secours sur le Serveur (Perte de l'Authenticator du Super Admin)
+Si le Super Administrateur perd l'accès à son application Authenticator (téléphone perdu, réinitialisé, etc.), le 2FA peut être réinitialisé directement depuis le serveur Linux hébergeant MAPT (accès SSH ou console Proxmox requis) :
+
+1. **Se connecter au serveur MAPT** en SSH ou console locale.
+2. **(Optionnel) Lister les comptes et leur état 2FA** :
+   ```bash
+   sudo bash /opt/MAPT/scripts/reset-admin-2fa.sh --list
+   ```
+3. **Réinitialiser le 2FA du Super Admin (`admin` par défaut, ou un compte précis)** :
+   ```bash
+   sudo bash /opt/MAPT/scripts/reset-admin-2fa.sh
+   # Ou pour un autre compte :
+   sudo bash /opt/MAPT/scripts/reset-admin-2fa.sh <nom_utilisateur>
+   ```
+   Après confirmation (`o/N`), le script :
+   - efface le secret TOTP (`totp_secret = NULL`, `totp_enabled = FALSE`),
+   - incrémente `token_version` (révocation immédiate de toutes les sessions JWT existantes de ce compte).
+4. **Si le compte est temporairement bloqué (HTTP `429`)** suite à plusieurs essais infructueux :
+   - attendre 5 minutes, ou vider immédiatement le compteur en redémarrant le backend :
+   ```bash
+   sudo docker restart mapt-backend
+   ```
+5. **Se reconnecter sur l'interface web MAPT** : un nouveau QR code TOTP s'affichera pour appairer la nouvelle application Authenticator.
