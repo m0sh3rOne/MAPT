@@ -30,7 +30,12 @@ def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), salt).decode('utf-8')
 
 
-def create_access_token(subject: Union[str, Any], role: str, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    subject: Union[str, Any],
+    role: str,
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 1,
+) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -40,10 +45,23 @@ def create_access_token(subject: Union[str, Any], role: str, expires_delta: Opti
         "exp": expire,
         "sub": str(subject),
         "role": role,
-        "type": "access_token"
+        "tv": int(token_version or 1),
+        "type": "access_token",
     }
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
+
+
+def create_mfa_token(subject: Union[str, Any], role: str, setup_required: bool = False) -> str:
+    expire = datetime.now(timezone.utc) + timedelta(minutes=5)
+    to_encode = {
+        "exp": expire,
+        "sub": str(subject),
+        "role": role,
+        "setup": bool(setup_required),
+        "type": "mfa_pending",
+    }
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def decode_token(token: str) -> Optional[dict]:

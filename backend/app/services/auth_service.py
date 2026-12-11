@@ -43,7 +43,11 @@ class AuthService:
             ip_address=ip_address
         )
 
-        access_token = create_access_token(subject=str(user.id), role=user.role)
+        access_token = create_access_token(
+            subject=str(user.id),
+            role=user.role,
+            token_version=int(user.token_version or 1),
+        )
         return Token(
             access_token=access_token,
             token_type="bearer",

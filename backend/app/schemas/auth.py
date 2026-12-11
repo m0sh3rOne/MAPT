@@ -5,11 +5,22 @@ from pydantic import BaseModel, EmailStr
 
 
 class Token(BaseModel):
-    access_token: str
+    access_token: str = ""
     token_type: str = "bearer"
     user_id: UUID
     username: str
     role: str
+    requires_2fa: bool = False
+    setup_required: bool = False
+    mfa_token: Optional[str] = None
+    otpauth_uri: Optional[str] = None
+    totp_secret: Optional[str] = None
+    qr_svg: Optional[str] = None
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_token: str
+    code: str
 
 
 class TokenPayload(BaseModel):
@@ -52,6 +63,7 @@ class UserResponse(BaseModel):
     email: str
     role: str
     is_active: bool
+    totp_enabled: bool = False
     created_at: Optional[datetime] = None
     last_login_at: Optional[str] = None
 

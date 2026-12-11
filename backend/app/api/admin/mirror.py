@@ -635,12 +635,13 @@ async def mirror_websocket_proxy(
     Proxy WebSocket authentifié MAPT <-> appmirror-backend.exe sur la machine cible.
     Gère automatiquement la négociation d'authentification appMirror lorsque des identifiants sont connus.
     """
-    if not token:
+    effective_token = websocket.cookies.get("mapt_access_token") or token
+    if not effective_token:
         await websocket.close(code=4401, reason="Jeton d'authentification MAPT manquant.")
         return
 
-    payload = decode_token(token)
-    if not payload or not payload.get("sub"):
+    payload = decode_token(effective_token)
+    if not payload or not payload.get("sub") or payload.get("type") != "access_token":
         await websocket.close(code=4401, reason="Jeton d'authentification MAPT invalide.")
         return
 
@@ -649,6 +650,9 @@ async def mirror_websocket_proxy(
         user = await user_repo.get_by_id(UUID(payload["sub"]))
         if not user or not user.is_active:
             await websocket.close(code=4403, reason="Utilisateur inactif ou introuvable.")
+            return
+        if int(payload.get("tv", 1)) != int(user.token_version or 1):
+            await websocket.close(code=4401, reason="Session révoquée.")
             return
 
         if user.role not in UserRole.ADMIN_ROLES:

@@ -10,6 +10,15 @@ export const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // État 2FA TOTP
+  const [mfaStep, setMfaStep] = useState(false);
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaSetupRequired, setMfaSetupRequired] = useState(false);
+  const [mfaQrSvg, setMfaQrSvg] = useState<string | null>(null);
+  const [mfaSecret, setMfaSecret] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+
   const { login, logoutReason, clearLogoutReason } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -22,7 +31,16 @@ export const Login: React.FC = () => {
 
     try {
       const data = await api.login(username, password);
-      login(data.access_token, {
+      if (data.requires_2fa) {
+        setMfaStep(true);
+        setMfaToken(data.mfa_token || '');
+        setMfaSetupRequired(Boolean(data.setup_required));
+        setMfaQrSvg(data.qr_svg || null);
+        setMfaSecret(data.totp_secret || null);
+        setMfaCode('');
+        return;
+      }
+      login(data.access_token || '', {
         id: data.user_id,
         username: data.username,
         email: 'admin@mapt.local',
@@ -35,6 +53,37 @@ export const Login: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleVerify2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+
+    try {
+      const data = await api.verify2fa(mfaToken, mfaCode);
+      login(data.access_token || '', {
+        id: data.user_id,
+        username: data.username,
+        email: 'admin@mapt.local',
+        role: data.role,
+        is_active: true,
+      });
+      navigate('/');
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Code 2FA invalide.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetToPasswordStep = () => {
+    setMfaStep(false);
+    setMfaToken('');
+    setMfaCode('');
+    setMfaQrSvg(null);
+    setMfaSecret(null);
+    setError(null);
   };
 
   return (
@@ -60,7 +109,7 @@ export const Login: React.FC = () => {
           </div>
         </div>
 
-        {logoutReason && !error && (
+        {logoutReason && !error && !mfaStep && (
           <div className="mb-5 bg-amber-500/10 border border-amber-500/40 text-amber-600 dark:text-amber-400 px-3 py-2.5 text-xs flex items-center space-x-2">
             <Icon name="schedule" size={16} />
             <span>{logoutReason}</span>
@@ -74,64 +123,128 @@ export const Login: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
-              Identifiant
-            </label>
-            <div className="relative">
-              <Icon
-                name="person"
-                size={16}
-                className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
-              />
+        {!mfaStep ? (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
+                Identifiant
+              </label>
+              <div className="relative">
+                <Icon
+                  name="person"
+                  size={16}
+                  className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
+                />
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
+                  placeholder="admin"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
+                Mot de passe
+              </label>
+              <div className="relative">
+                <Icon
+                  name="lock"
+                  size={16}
+                  className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
+                />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
+                  placeholder="••••••••"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full mt-2 bg-accent hover:bg-accent-hover text-white font-semibold py-2.5 px-4 text-sm transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
+            >
+              {loading ? (
+                <span className="font-mono text-xs uppercase">Connexion...</span>
+              ) : (
+                <>
+                  <Icon name="login" size={16} />
+                  <span>Se connecter</span>
+                </>
+              )}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerify2fa} className="space-y-4">
+            <div className="flex items-center space-x-2 text-xs font-mono uppercase text-accent font-semibold">
+              <Icon name="verified_user" size={16} />
+              <span>
+                {mfaSetupRequired ? 'Activation 2FA obligatoire' : 'Vérification 2FA (TOTP)'}
+              </span>
+            </div>
+
+            {mfaSetupRequired && mfaQrSvg && (
+              <div className="space-y-2.5 border border-line bg-canvas p-3 text-xs text-ink-secondary">
+                <p>
+                  Scannez ce QR code avec votre application d'authentification (Google Authenticator,
+                  FreeOTP, Bitwarden, Microsoft Authenticator) puis saisissez le code à 6 chiffres :
+                </p>
+                <div
+                  className="bg-white p-2.5 flex items-center justify-center border border-line"
+                  dangerouslySetInnerHTML={{ __html: mfaQrSvg }}
+                />
+                {mfaSecret && (
+                  <div className="text-[11px] font-mono text-center text-ink-muted break-all">
+                    Clé manuelle : <strong className="text-ink select-all">{mfaSecret}</strong>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
+                Code TOTP à 6 chiffres
+              </label>
               <input
                 type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                autoFocus
                 required
-                className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
-                placeholder="admin"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="w-full bg-canvas border border-line-strong focus:border-accent px-3 py-2.5 text-center text-lg font-mono tracking-[0.4em] text-ink outline-none transition-colors"
+                placeholder="000000"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-[11px] font-mono font-semibold text-ink-secondary uppercase tracking-wider mb-1.5">
-              Mot de passe
-            </label>
-            <div className="relative">
-              <Icon
-                name="lock"
-                size={16}
-                className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="w-full bg-canvas border border-line-strong focus:border-accent pl-9 pr-3 py-2 text-sm text-ink outline-none transition-colors"
-                placeholder="••••••••"
-              />
-            </div>
-          </div>
+            <button
+              type="submit"
+              disabled={loading || mfaCode.length < 6}
+              className="w-full bg-accent hover:bg-accent-hover text-white font-semibold py-2.5 px-4 text-sm transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
+            >
+              <Icon name="verified_user" size={16} />
+              <span>{loading ? 'Vérification...' : 'Valider le code 2FA'}</span>
+            </button>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 bg-accent hover:bg-accent-hover text-white font-semibold py-2.5 px-4 text-sm transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
-          >
-            {loading ? (
-              <span className="font-mono text-xs uppercase">Connexion...</span>
-            ) : (
-              <>
-                <Icon name="login" size={16} />
-                <span>Se connecter</span>
-              </>
-            )}
-          </button>
-        </form>
+            <button
+              type="button"
+              onClick={resetToPasswordStep}
+              className="w-full border border-line text-ink-secondary hover:text-ink py-2 text-xs font-mono uppercase transition-colors"
+            >
+              Retour
+            </button>
+          </form>
+        )}
 
         <div className="mt-6 pt-4 border-t border-line text-center">
           <p className="text-[11px] font-mono text-ink-muted">

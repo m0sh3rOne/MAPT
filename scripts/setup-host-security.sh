@@ -66,3 +66,42 @@ if [ ! -f "${SSL_DIR}/mapt.crt" ] || [ ! -f "${SSL_DIR}/mapt.key" ]; then
 else
     echo "[+] Certificat TLS existant conservé dans ${SSL_DIR}."
 fi
+
+echo "[*] Vérification du fichier de secrets ${MAPT_DIR}/infrastructure/.env (0600)..."
+ENV_FILE="${MAPT_DIR}/infrastructure/.env"
+if [ ! -f "${ENV_FILE}" ]; then
+    RAND_SECRET=$(openssl rand -hex 32)
+    RAND_ADMIN_PW=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 20)
+    # Si un volume Postgres existe déjà (migration d'un serveur existant), préserver ses credentials
+    if docker volume ls --format '{{.Name}}' 2>/dev/null | grep -q 'postgres_data'; then
+        PG_PASS="mapt_db_pass_2026"
+        MINIO_USER="minioadmin"
+        MINIO_PASS="minioadmin"
+        ENROLL_TOK="mapt-enroll-secret-token-2026"
+        echo "[*] Volume Postgres existant détecté : préservation des identifiants DB/MinIO existants + nouveau SECRET_KEY aléatoire."
+    else
+        PG_PASS=$(openssl rand -hex 20)
+        MINIO_USER="maptminio"
+        MINIO_PASS=$(openssl rand -hex 20)
+        ENROLL_TOK="mapt-enroll-$(openssl rand -hex 12)"
+        echo "[*] Nouvelle installation : génération de secrets aléatoires complets."
+    fi
+    cat > "${ENV_FILE}" <<EOF
+POSTGRES_DB=mapt
+POSTGRES_USER=mapt
+POSTGRES_PASSWORD=${PG_PASS}
+MINIO_ROOT_USER=${MINIO_USER}
+MINIO_ROOT_PASSWORD=${MINIO_PASS}
+SECRET_KEY=${RAND_SECRET}
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+DEFAULT_ENROLLMENT_TOKEN=${ENROLL_TOK}
+INITIAL_ADMIN_USERNAME=admin
+INITIAL_ADMIN_PASSWORD=${RAND_ADMIN_PW}
+INITIAL_ADMIN_EMAIL=admin@mapt.local
+EOF
+    chmod 600 "${ENV_FILE}"
+    echo "[+] Fichier ${ENV_FILE} créé (permissions 0600)."
+else
+    chmod 600 "${ENV_FILE}"
+    echo "[+] Fichier ${ENV_FILE} existant conservé (permissions 0600 vérifiées)."
+fi

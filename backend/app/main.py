@@ -30,6 +30,9 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS displays JSON;"))
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS display_mode VARCHAR(100);"))
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS audio_devices JSON;"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64);"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;"))
             await conn.execute(text("""
                 UPDATE devices
                 SET os_name = REPLACE(os_name, 'Windows 10', 'Windows 11')

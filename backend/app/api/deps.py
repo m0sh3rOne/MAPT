@@ -1,6 +1,6 @@
 from typing import Optional, List
 from uuid import UUID
-from fastapi import Depends, HTTPException, status, Header, Query
+from fastapi import Depends, HTTPException, Request, status, Header, Query
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
@@ -11,14 +11,16 @@ from app.repositories.user_repository import UserRepository
 from app.services.agent_service import AgentService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+SESSION_COOKIE_NAME = "mapt_access_token"
 
 
 async def get_current_user(
+    request: Request,
     token_header: Optional[str] = Depends(oauth2_scheme),
     token_query: Optional[str] = Query(None, alias="token"),
     db: AsyncSession = Depends(get_db)
 ) -> User:
-    token = token_header or token_query
+    token = request.cookies.get(SESSION_COOKIE_NAME) or token_header or token_query
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -26,7 +28,7 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload = decode_token(token)
-    if not payload or not payload.get("sub"):
+    if not payload or not payload.get("sub") or payload.get("type") != "access_token":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Jeton d'authentification invalide.",
@@ -39,6 +41,12 @@ async def get_current_user(
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Compte utilisateur inactif.")
+    if int(payload.get("tv", 1)) != int(user.token_version or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session révoquée. Veuillez vous reconnecter.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return user
 
 

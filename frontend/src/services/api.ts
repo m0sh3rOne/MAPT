@@ -12,14 +12,7 @@ const API_BASE_URL = '/api/v1';
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-});
-
-apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('mapt_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+  withCredentials: true,
 });
 
 apiClient.interceptors.response.use(
@@ -40,6 +33,18 @@ export const api = {
   // Auth & Profile
   login: async (username: string, password: string) => {
     const res = await apiClient.post('/auth/login', { username, password });
+    return res.data;
+  },
+  verify2fa: async (mfa_token: string, code: string) => {
+    const res = await apiClient.post('/auth/2fa/verify', { mfa_token, code });
+    return res.data;
+  },
+  logout: async () => {
+    const res = await apiClient.post('/auth/logout');
+    return res.data;
+  },
+  resetUser2fa: async (userId: string) => {
+    const res = await apiClient.post(`/auth/users/${userId}/reset-2fa`);
     return res.data;
   },
   getMe: async (): Promise<User> => {
@@ -552,8 +557,8 @@ export const api = {
   },
   getMirrorWsUrl: (deviceId: string): string => {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const token = localStorage.getItem('mapt_token') || sessionStorage.getItem('mapt_token') || '';
-    return `${proto}://${window.location.host}/api/v1/admin/devices/${deviceId}/mirror/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    // Le cookie HttpOnly `mapt_access_token` est transmis automatiquement par le navigateur
+    return `${proto}://${window.location.host}/api/v1/admin/devices/${deviceId}/mirror/ws`;
   },
 
   // Super Admin - Réseau Serveur (Netplan)

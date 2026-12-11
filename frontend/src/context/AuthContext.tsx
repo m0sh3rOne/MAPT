@@ -5,6 +5,7 @@ import { api } from '../services/api';
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const WARNING_THRESHOLD_MS = 30 * 1000;      // Avertissement 30s avant déconnexion
 const LAST_ACTIVITY_KEY = 'mapt_last_activity';
+const LOGOUT_SYNC_KEY = 'mapt_logout_sync';
 
 interface AuthContextType {
   user: User | null;
@@ -23,7 +24,6 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('mapt_token'));
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [inactivityWarningSeconds, setInactivityWarningSeconds] = useState<number | null>(null);
   const [logoutReason, setLogoutReason] = useState<string | null>(null);
@@ -31,9 +31,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastThrottleRef = useRef<number>(0);
 
   const logout = useCallback((reason?: string) => {
+    // Révocation immédiate côté serveur (token_version++ et suppression cookie HttpOnly)
+    api.logout().catch(() => {});
     localStorage.removeItem('mapt_token');
     localStorage.removeItem(LAST_ACTIVITY_KEY);
-    setToken(null);
+    try {
+      localStorage.setItem(LOGOUT_SYNC_KEY, String(Date.now()));
+    } catch {}
     setUser(null);
     setInactivityWarningSeconds(null);
     setLogoutReason(reason || null);
@@ -49,33 +53,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    // Nettoyer d'éventuels anciens JWT stockés en localStorage
+    localStorage.removeItem('mapt_token');
+
     const initAuth = async () => {
-      const savedToken = localStorage.getItem('mapt_token');
-      if (savedToken) {
-        const storedLast = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || '0');
-        if (storedLast > 0 && Date.now() - storedLast >= INACTIVITY_TIMEOUT_MS) {
-          logout("Session expirée après 5 minutes d'inactivité.");
-          setIsLoading(false);
-          return;
-        }
-        try {
-          const userData = await api.getMe();
-          setUser(userData);
-          resetInactivityTimer();
-        } catch {
-          localStorage.removeItem('mapt_token');
-          setToken(null);
-          setUser(null);
-        }
+      const storedLast = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || '0');
+      if (storedLast > 0 && Date.now() - storedLast >= INACTIVITY_TIMEOUT_MS) {
+        logout("Session expirée après 5 minutes d'inactivité.");
+        setIsLoading(false);
+        return;
       }
-      setIsLoading(false);
+      try {
+        // Authentification via cookie HttpOnly; Secure; SameSite=Strict
+        const userData = await api.getMe();
+        setUser(userData);
+        resetInactivityTimer();
+      } catch {
+        setUser(null);
+      } finally {
+        setIsLoading(false);
+      }
     };
     initAuth();
   }, [logout, resetInactivityTimer]);
 
   // Surveillance d'inactivité (5 minutes) synchronisée entre onglets
   useEffect(() => {
-    if (!token) {
+    if (!user) {
       setInactivityWarningSeconds(null);
       return;
     }
@@ -98,8 +102,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           lastActivityRef.current = ts;
           setInactivityWarningSeconds(null);
         }
-      } else if (ev.key === 'mapt_token' && !ev.newValue) {
-        setToken(null);
+      } else if (ev.key === LOGOUT_SYNC_KEY) {
         setUser(null);
         setInactivityWarningSeconds(null);
       }
@@ -136,12 +139,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('storage', onStorage);
       window.clearInterval(interval);
     };
-  }, [token, logout]);
+  }, [user, logout]);
 
-  const login = (newToken: string, newUser: User) => {
-    localStorage.setItem('mapt_token', newToken);
+  const login = (_token: string, newUser: User) => {
+    // Le JWT n'est jamais stocké dans localStorage (cookie HttpOnly côté serveur)
+    localStorage.removeItem('mapt_token');
     setLogoutReason(null);
-    setToken(newToken);
     setUser(newUser);
     resetInactivityTimer();
   };
@@ -156,7 +159,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
-        token,
+        token: user ? 'httponly-session' : null,
         login,
         updateUser,
         logout,
