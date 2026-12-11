@@ -16,11 +16,17 @@ class Token(BaseModel):
     otpauth_uri: Optional[str] = None
     totp_secret: Optional[str] = None
     qr_svg: Optional[str] = None
+    issuer_name: Optional[str] = None
 
 
 class MfaVerifyRequest(BaseModel):
     mfa_token: str
     code: str
+
+
+class MfaQrRequest(BaseModel):
+    mfa_token: str
+    issuer_name: str
 
 
 class TokenPayload(BaseModel):

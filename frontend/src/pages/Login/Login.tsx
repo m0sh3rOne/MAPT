@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -17,7 +17,11 @@ export const Login: React.FC = () => {
   const [mfaSetupRequired, setMfaSetupRequired] = useState(false);
   const [mfaQrSvg, setMfaQrSvg] = useState<string | null>(null);
   const [mfaSecret, setMfaSecret] = useState<string | null>(null);
+  const [mfaIssuer, setMfaIssuer] = useState('');
+  const [mfaIssuerApplied, setMfaIssuerApplied] = useState('');
+  const [qrUpdating, setQrUpdating] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
+  const qrTimerRef = useRef<number | null>(null);
 
   const { login, logoutReason, clearLogoutReason } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -37,6 +41,9 @@ export const Login: React.FC = () => {
         setMfaSetupRequired(Boolean(data.setup_required));
         setMfaQrSvg(data.qr_svg || null);
         setMfaSecret(data.totp_secret || null);
+        const defaultIssuer = data.issuer_name || `MAPT (${window.location.hostname})`;
+        setMfaIssuer(defaultIssuer);
+        setMfaIssuerApplied(defaultIssuer);
         setMfaCode('');
         return;
       }
@@ -77,12 +84,40 @@ export const Login: React.FC = () => {
     }
   };
 
+  const applyIssuerName = async (issuerValue: string) => {
+    if (!mfaToken || !mfaSetupRequired) return;
+    setQrUpdating(true);
+    try {
+      const data = await api.refresh2faQr(mfaToken, issuerValue);
+      setMfaQrSvg(data.qr_svg);
+      setMfaIssuerApplied(data.issuer_name);
+    } catch {
+      // Ignore transient errors while typing
+    } finally {
+      setQrUpdating(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!mfaStep || !mfaSetupRequired || !mfaToken) return;
+    if (mfaIssuer.trim() === mfaIssuerApplied.trim()) return;
+    if (qrTimerRef.current) window.clearTimeout(qrTimerRef.current);
+    qrTimerRef.current = window.setTimeout(() => {
+      applyIssuerName(mfaIssuer);
+    }, 350);
+    return () => {
+      if (qrTimerRef.current) window.clearTimeout(qrTimerRef.current);
+    };
+  }, [mfaIssuer, mfaStep, mfaSetupRequired, mfaToken]);
+
   const resetToPasswordStep = () => {
     setMfaStep(false);
     setMfaToken('');
     setMfaCode('');
     setMfaQrSvg(null);
     setMfaSecret(null);
+    setMfaIssuer('');
+    setMfaIssuerApplied('');
     setError(null);
   };
 
@@ -197,8 +232,27 @@ export const Login: React.FC = () => {
                   Scannez ce QR code avec votre application d'authentification (Google Authenticator,
                   FreeOTP, Bitwarden, Microsoft Authenticator) puis saisissez le code à 6 chiffres :
                 </p>
+                <div>
+                  <label className="block text-[10px] font-mono font-semibold text-ink-muted uppercase tracking-wider mb-1">
+                    Nom du serveur dans l'Authenticator
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={mfaIssuer}
+                    onChange={(e) => setMfaIssuer(e.target.value)}
+                    placeholder="ex: MAPT Lycée Georges"
+                    className="w-full bg-surface border border-line-strong focus:border-accent px-2.5 py-1.5 text-xs text-ink outline-none transition-colors"
+                  />
+                  <div className="text-[10px] font-mono text-ink-muted mt-1 flex items-center justify-between">
+                    <span className="truncate">
+                      Libellé : <strong className="text-ink">{mfaIssuerApplied || mfaIssuer || 'MAPT'}:{username}</strong>
+                    </span>
+                    {qrUpdating && <span className="text-accent ml-2">MAJ QR...</span>}
+                  </div>
+                </div>
                 <div
-                  className="bg-white p-2.5 flex items-center justify-center border border-line"
+                  className={`bg-white p-2.5 flex items-center justify-center border border-line transition-opacity ${qrUpdating ? 'opacity-60' : 'opacity-100'}`}
                   dangerouslySetInnerHTML={{ __html: mfaQrSvg }}
                 />
                 {mfaSecret && (

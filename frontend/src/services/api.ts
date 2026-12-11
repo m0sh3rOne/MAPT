@@ -39,6 +39,10 @@ export const api = {
     const res = await apiClient.post('/auth/2fa/verify', { mfa_token, code });
     return res.data;
   },
+  refresh2faQr: async (mfa_token: string, issuer_name: string): Promise<{ issuer_name: string; otpauth_uri: string; qr_svg: string }> => {
+    const res = await apiClient.post('/auth/2fa/qr', { mfa_token, issuer_name });
+    return res.data;
+  },
   logout: async () => {
     const res = await apiClient.post('/auth/logout');
     return res.data;

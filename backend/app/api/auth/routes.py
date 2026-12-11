@@ -19,7 +19,7 @@ from app.core.security import (
     verify_password,
 )
 from app.schemas.auth import (
-    LoginRequest, MfaVerifyRequest, Token, UserResponse, UserCreate, UserUpdate,
+    LoginRequest, MfaQrRequest, MfaVerifyRequest, Token, UserResponse, UserCreate, UserUpdate,
     ChangePasswordRequest, UpdateProfileRequest
 )
 from app.services.auth_service import AuthService
@@ -68,6 +68,27 @@ def _generate_qr_svg(otpauth_uri: str) -> str:
     return buf.getvalue().decode("utf-8")
 
 
+def _default_issuer_name(request: Request) -> str:
+    host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or ""
+    ).split(",")[0].strip()
+    if host.endswith(":443"):
+        host = host[:-4]
+    elif host.endswith(":80"):
+        host = host[:-3]
+    host = host.replace(":", "_")
+    return f"MAPT ({host})" if host else "MAPT"
+
+
+def _sanitize_issuer_name(raw: str, fallback: str) -> str:
+    cleaned = " ".join((raw or "").replace(":", "-").split()).strip()
+    if not cleaned:
+        return fallback
+    return cleaned[:48]
+
+
 @router.post("/login", response_model=Token)
 async def login(
     login_data: LoginRequest,
@@ -106,15 +127,17 @@ async def login(
         otpauth_uri = None
         qr_svg = None
         secret_out = None
+        issuer_out = None
         if setup_required:
             if not user.totp_secret:
                 user.totp_secret = pyotp.random_base32()
                 await user_repo.update(user)
                 await db.commit()
             secret_out = user.totp_secret
+            issuer_out = _default_issuer_name(request)
             otpauth_uri = pyotp.TOTP(user.totp_secret).provisioning_uri(
                 name=user.username,
-                issuer_name="MAPT Admin",
+                issuer_name=issuer_out,
             )
             qr_svg = _generate_qr_svg(otpauth_uri)
 
@@ -135,6 +158,7 @@ async def login(
             otpauth_uri=otpauth_uri,
             totp_secret=secret_out,
             qr_svg=qr_svg,
+            issuer_name=issuer_out,
         )
 
     _failed_login_attempts.pop(client_ip, None)
@@ -143,6 +167,40 @@ async def login(
     await db.commit()
     _set_session_cookie(response, request, tok.access_token)
     return tok
+
+
+@router.post("/2fa/qr")
+async def refresh_2fa_qr(
+    payload_in: MfaQrRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Régénère le QR code 2FA avec un nom personnalisé (émetteur) avant activation."""
+    decoded = decode_token(payload_in.mfa_token)
+    if not decoded or decoded.get("type") != "mfa_pending" or not decoded.get("sub"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session 2FA expirée ou invalide. Veuillez vous reconnecter.",
+        )
+
+    user_repo = UserRepository(db)
+    user = await user_repo.get_by_id(UUID(decoded["sub"]))
+    if not user or not user.is_active or not user.totp_secret or user.totp_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Impossible de modifier le QR code pour ce compte.",
+        )
+
+    issuer = _sanitize_issuer_name(payload_in.issuer_name, _default_issuer_name(request))
+    otpauth_uri = pyotp.TOTP(user.totp_secret).provisioning_uri(
+        name=user.username,
+        issuer_name=issuer,
+    )
+    return {
+        "issuer_name": issuer,
+        "otpauth_uri": otpauth_uri,
+        "qr_svg": _generate_qr_svg(otpauth_uri),
+    }
 
 
 @router.post("/2fa/verify", response_model=Token)
