@@ -1,6 +1,8 @@
-from typing import List
+import time
+from collections import defaultdict
+from typing import Dict, List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import UserRole
@@ -14,6 +16,18 @@ from app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["Authentification & Utilisateurs"])
 
+# Rate limiting anti-bruteforce sur /login : max 10 échecs / 5 min par IP
+_LOGIN_WINDOW_SECONDS = 300
+_LOGIN_MAX_ATTEMPTS = 10
+_failed_login_attempts: Dict[str, List[float]] = defaultdict(list)
+
+
+def _get_client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
 
 @router.post("/login", response_model=Token)
 async def login(
@@ -21,9 +35,24 @@ async def login(
     request: Request,
     db: AsyncSession = Depends(get_db)
 ):
+    client_ip = _get_client_ip(request)
+    now = time.monotonic()
+    recent = [t for t in _failed_login_attempts.get(client_ip, []) if now - t < _LOGIN_WINDOW_SECONDS]
+    _failed_login_attempts[client_ip] = recent
+    if len(recent) >= _LOGIN_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Trop de tentatives de connexion échouées. Réessayez dans 5 minutes.",
+        )
+
     auth_service = AuthService(db)
-    client_ip = request.client.host if request.client else None
-    return await auth_service.authenticate(login_data, ip_address=client_ip)
+    try:
+        token = await auth_service.authenticate(login_data, ip_address=client_ip)
+        _failed_login_attempts.pop(client_ip, None)
+        return token
+    except HTTPException:
+        _failed_login_attempts[client_ip].append(now)
+        raise
 
 
 @router.get("/me", response_model=UserResponse)

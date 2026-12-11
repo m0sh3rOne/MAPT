@@ -130,9 +130,10 @@ def deploy():
         sftp.close()
         print("[+] Synchronisation des fichiers terminée.")
         
-        # Build agent & restart containers
+        # Build agent, configure isolated host helper + TLS cert, & restart containers
         commands = [
             f"cd {remote_base}/agent && GOOS=windows GOARCH=amd64 go build -ldflags='-s -w' -o mapt-agent.exe ./cmd/agent",
+            f"sed -i 's/\\r$//' {remote_base}/scripts/setup-host-security.sh {remote_base}/scripts/netplan_helper.py && echo '{password}' | sudo -S env MAPT_DIR={remote_base} bash {remote_base}/scripts/setup-host-security.sh",
             f"echo '{password}' | sudo -S docker compose -f {remote_base}/infrastructure/docker-compose.yml up -d --build",
             f"echo '{password}' | sudo -S docker compose -f {remote_base}/infrastructure/docker-compose.yml ps"
         ]

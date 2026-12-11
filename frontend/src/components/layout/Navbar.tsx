@@ -145,7 +145,7 @@ export const Navbar: React.FC = () => {
           </button>
 
           <button
-            onClick={logout}
+            onClick={() => logout()}
             className="flex items-center space-x-1.5 border border-line hover:border-rose-500/60 text-ink-secondary hover:text-rose-500 px-2.5 py-1.5 transition-colors text-xs font-medium"
             title="Déconnexion"
           >

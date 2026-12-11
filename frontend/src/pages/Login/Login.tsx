@@ -10,13 +10,14 @@ export const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, logoutReason, clearLogoutReason } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearLogoutReason();
     setLoading(true);
 
     try {
@@ -58,6 +59,13 @@ export const Login: React.FC = () => {
             <p className="text-xs text-ink-muted mt-0.5">Administration &amp; Déploiement de Parc</p>
           </div>
         </div>
+
+        {logoutReason && !error && (
+          <div className="mb-5 bg-amber-500/10 border border-amber-500/40 text-amber-600 dark:text-amber-400 px-3 py-2.5 text-xs flex items-center space-x-2">
+            <Icon name="schedule" size={16} />
+            <span>{logoutReason}</span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-5 bg-rose-500/10 border border-rose-500/40 text-rose-500 px-3 py-2.5 text-xs flex items-center space-x-2">

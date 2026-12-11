@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: mapt
       POSTGRES_PASSWORD: mapt_db_pass_2026
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     container_name: mapt-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -40,8 +40,8 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
 
@@ -55,8 +55,6 @@ services:
         NO_PROXY: ${NO_PROXY:-${no_proxy:-localhost,127.0.0.1}}
     container_name: mapt-backend
     restart: unless-stopped
-    pid: "host"
-    privileged: true
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,9 +84,9 @@ services:
       WOL_RELAY_PORT: ${WOL_RELAY_PORT:-9009}
     volumes:
       - ../agent:/agent:ro
-      - /etc/netplan:/host/etc/netplan
+      - /run/mapt-netplan:/run/mapt-netplan
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   wol-relay:
     build:
@@ -144,8 +142,11 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
+    volumes:
+      - /etc/mapt/ssl:/etc/nginx/ssl:ro
     ports:
       - "80:80"
+      - "443:443"
 
 volumes:
   postgres_data:

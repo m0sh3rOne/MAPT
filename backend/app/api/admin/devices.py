@@ -79,6 +79,17 @@ async def upgrade_device_agent(
     device = await dev_service.get_device_by_id(device_id)
     target_version = _read_server_agent_version()
 
+    import hashlib, os
+    expected_sha256 = ""
+    for bin_path in ("/agent/mapt-agent.exe", os.path.join(os.path.dirname(__file__), "../../../../agent/mapt-agent.exe")):
+        if os.path.isfile(bin_path):
+            h = hashlib.sha256()
+            with open(bin_path, "rb") as bf:
+                for chunk in iter(lambda: bf.read(65536), b""):
+                    h.update(chunk)
+            expected_sha256 = h.hexdigest().lower()
+            break
+
     origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
     fallback_url = f"{origin}/api/v1/agent/download/windows"
 
@@ -86,7 +97,9 @@ async def upgrade_device_agent(
 Write-Host "Updating local MAPT agent binary to v{target_version}..."
 
 try {{ [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192 }} catch {{}}
+try {{ [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }} }} catch {{}}
 
+$expectedSha256 = "{expected_sha256}"
 $serverUrl = ""
 foreach ($cfgPath in @("C:\\ProgramData\\MAPT\\mapt-agent-config.json", "C:\\Program Files\\MAPT\\mapt-agent-config.json")) {{
     if (Test-Path $cfgPath) {{
@@ -118,6 +131,14 @@ foreach ($url in $candidateUrls) {{
         Write-Host "Downloading agent from $url ..."
         Invoke-WebRequest -Uri $url -OutFile $tempAgent -UseBasicParsing -TimeoutSec 30
         if ((Test-Path $tempAgent) -and ((Get-Item $tempAgent).Length -gt 1000000)) {{
+            if ($expectedSha256) {{
+                $actualHash = (Get-FileHash -Path $tempAgent -Algorithm SHA256).Hash.ToLower()
+                if ($actualHash -ne $expectedSha256) {{
+                    Remove-Item -Path $tempAgent -Force -ErrorAction SilentlyContinue
+                    throw "SHA-256 mismatch (expected $expectedSha256, got $actualHash)"
+                }}
+                Write-Host "SHA-256 verified: $actualHash"
+            }}
             $downloaded = $true
             break
         }}

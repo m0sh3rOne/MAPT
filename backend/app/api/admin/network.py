@@ -1,8 +1,7 @@
-import glob
 import ipaddress
+import json
 import os
-import shutil
-import subprocess
+import socket
 from typing import Any, Dict, List, Optional
 
 import yaml
@@ -18,7 +17,7 @@ from app.models.user import User
 
 router = APIRouter(prefix="/network", tags=["Super Admin - Réseau Serveur (Netplan)"])
 
-HOST_NETPLAN_DIR = os.getenv("HOST_NETPLAN_DIR", "/host/etc/netplan")
+NETPLAN_HELPER_SOCK = os.getenv("NETPLAN_HELPER_SOCK", "/run/mapt-netplan/helper.sock")
 
 
 class InterfaceConfig(BaseModel):
@@ -40,37 +39,44 @@ class NetplanUpdateRequest(BaseModel):
     dry_run: bool = False  # True => netplan generate uniquement, sans apply
 
 
-def _run_host_cmd(args: List[str], timeout: int = 15) -> subprocess.CompletedProcess:
-    """Exécute une commande dans les namespaces de l'hôte Linux (PID 1) via nsenter."""
-    full_cmd = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--"] + args
-    return subprocess.run(
-        full_cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-
-
-def _find_netplan_file(requested_filename: Optional[str] = None) -> str:
-    if not os.path.isdir(HOST_NETPLAN_DIR):
+def _call_netplan_helper(payload: Dict[str, Any], timeout: int = 25) -> Dict[str, Any]:
+    """Communique avec le micro-service hôte isolé `mapt-netplan-helper` via socket Unix."""
+    if not os.path.exists(NETPLAN_HELPER_SOCK):
         raise HTTPException(
             status_code=503,
-            detail=f"Répertoire Netplan introuvable ({HOST_NETPLAN_DIR}). Vérifiez le montage Docker /etc/netplan.",
+            detail=(
+                "Service système mapt-netplan-helper non actif sur l'hôte "
+                f"(socket {NETPLAN_HELPER_SOCK} introuvable). "
+                "Exécutez le script de mise à jour serveur pour l'activer."
+            ),
+        )
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(NETPLAN_HELPER_SOCK)
+            sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+        resp = json.loads(b"".join(chunks).decode("utf-8"))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Impossible de contacter mapt-netplan-helper : {exc}",
         )
 
-    if requested_filename:
-        safe_name = os.path.basename(requested_filename)
-        if not safe_name.endswith((".yaml", ".yml")):
-            raise HTTPException(status_code=400, detail="Le fichier Netplan doit se terminer par .yaml ou .yml.")
-        return os.path.join(HOST_NETPLAN_DIR, safe_name)
-
-    candidates = sorted(
-        glob.glob(os.path.join(HOST_NETPLAN_DIR, "*.yaml"))
-        + glob.glob(os.path.join(HOST_NETPLAN_DIR, "*.yml"))
-    )
-    if candidates:
-        return candidates[0]
-    return os.path.join(HOST_NETPLAN_DIR, "50-cloud-init.yaml")
+    if not resp.get("ok"):
+        raise HTTPException(
+            status_code=int(resp.get("status") or 500),
+            detail=resp.get("error") or "Erreur du service mapt-netplan-helper.",
+        )
+    return resp
 
 
 def _parse_netplan_to_interfaces(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -215,71 +221,27 @@ def _build_netplan_yaml(interfaces: List[InterfaceConfig]) -> str:
     return yaml.safe_dump(doc, sort_keys=False, default_flow_style=False, allow_unicode=True)
 
 
-def _collect_live_network_state() -> Dict[str, Any]:
-    state: Dict[str, Any] = {
-        "interfaces_live": [],
-        "routes_main": "",
-        "rules": "",
-        "host_access_ok": False,
-        "error": None,
-    }
-    try:
-        r_addr = _run_host_cmd(["ip", "-brief", "addr"])
-        r_route = _run_host_cmd(["ip", "route"])
-        r_rule = _run_host_cmd(["ip", "rule"])
-
-        if r_addr.returncode == 0:
-            state["host_access_ok"] = True
-            live_list = []
-            for line in r_addr.stdout.splitlines():
-                parts = line.split()
-                if len(parts) < 2:
-                    continue
-                if_name = parts[0]
-                if if_name == "lo" or if_name.startswith(("veth", "br-", "docker")):
-                    continue
-                status = parts[1]
-                addrs = [p for p in parts[2:] if not p.startswith("fe80::")]
-                live_list.append({"name": if_name, "status": status, "addresses": addrs})
-            state["interfaces_live"] = live_list
-        else:
-            state["error"] = r_addr.stderr.strip() or "Impossible d'interroger les interfaces de l'hôte."
-
-        state["routes_main"] = r_route.stdout.strip()
-        state["rules"] = r_rule.stdout.strip()
-    except Exception as exc:
-        state["error"] = str(exc)
-
-    return state
-
-
 @router.get("/netplan")
 async def get_netplan_config(
     current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
-    """Lit la configuration Netplan actuelle et l'état réseau en direct de l'hôte (Super Admin)."""
-    target_path = _find_netplan_file()
-    filename = os.path.basename(target_path)
-    backup_path = target_path + ".bak"
-
-    raw_yaml = ""
+    """Lit la configuration Netplan actuelle et l'état réseau en direct via le helper isolé."""
+    resp = _call_netplan_helper({"action": "get_state"})
+    raw_yaml = resp.get("raw_yaml") or ""
     interfaces: List[Dict[str, Any]] = []
-    if os.path.exists(target_path):
-        with open(target_path, "r", encoding="utf-8") as f:
-            raw_yaml = f.read()
+    if raw_yaml:
         try:
             parsed = yaml.safe_load(raw_yaml) or {}
             interfaces = _parse_netplan_to_interfaces(parsed)
         except Exception:
             interfaces = []
 
-    live_state = _collect_live_network_state()
     return {
-        "filename": filename,
-        "has_backup": os.path.exists(backup_path),
+        "filename": resp.get("filename") or "50-cloud-init.yaml",
+        "has_backup": bool(resp.get("has_backup")),
         "raw_yaml": raw_yaml,
         "interfaces": interfaces,
-        "live": live_state,
+        "live": resp.get("live") or {},
     }
 
 
@@ -290,106 +252,46 @@ async def update_netplan_config(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
-    """Valide (netplan generate) et applique (netplan apply) la configuration Netplan avec sauvegarde auto."""
-    target_path = _find_netplan_file(payload.filename)
-    backup_path = target_path + ".bak"
-
+    """Valide (netplan generate) et applique (netplan apply) la configuration Netplan via le helper isolé."""
     if payload.mode == "raw":
         if not payload.raw_yaml or not payload.raw_yaml.strip():
             raise HTTPException(status_code=400, detail="Le contenu YAML Netplan ne peut pas être vide.")
         new_yaml = payload.raw_yaml.strip() + "\n"
-        try:
-            parsed = yaml.safe_load(new_yaml)
-            if not isinstance(parsed, dict) or "network" not in parsed:
-                raise ValueError("La clé racine 'network:' est obligatoire.")
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Erreur de syntaxe YAML : {exc}")
     else:
         if payload.interfaces is None:
             raise HTTPException(status_code=400, detail="Liste d'interfaces manquante.")
         new_yaml = _build_netplan_yaml(payload.interfaces)
 
-    # 1. Sauvegarde de l'existant avant toute écriture
-    had_existing = os.path.exists(target_path)
-    previous_content = ""
-    if had_existing:
-        with open(target_path, "r", encoding="utf-8") as f:
-            previous_content = f.read()
-        shutil.copy2(target_path, backup_path)
+    action = "validate" if payload.dry_run else "apply"
+    resp = _call_netplan_helper(
+        {
+            "action": action,
+            "filename": payload.filename,
+            "raw_yaml": new_yaml,
+        }
+    )
 
-    # 2. Écriture temporaire et validation stricte via `netplan generate`
-    try:
-        with open(target_path, "w", encoding="utf-8") as f:
-            f.write(new_yaml)
-        os.chmod(target_path, 0o600)
-
-        gen_res = _run_host_cmd(["netplan", "generate"], timeout=15)
-        if gen_res.returncode != 0:
-            # Restauration automatique en cas d'erreur Netplan
-            if had_existing:
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(previous_content)
-                os.chmod(target_path, 0o600)
-            raise HTTPException(
-                status_code=400,
-                detail=f"Validation Netplan échouée (configuration précédente restaurée) : {gen_res.stderr.strip() or gen_res.stdout.strip()}",
+    if not payload.dry_run:
+        try:
+            db.add(
+                AuditLog(
+                    user_id=current_user.id,
+                    action=AuditAction.SYSTEM_SETTING_UPDATED if hasattr(AuditAction, "SYSTEM_SETTING_UPDATED") else AuditAction.USER_UPDATED,
+                    entity_type="server_network",
+                    details={"filename": payload.filename or "50-cloud-init.yaml", "mode": payload.mode},
+                    ip_address=request.client.host if request.client else None,
+                )
             )
-
-        if payload.dry_run:
-            # En mode test uniquement, on restaure le fichier d'origine
-            if had_existing:
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(previous_content)
-                os.chmod(target_path, 0o600)
-            return {
-                "success": True,
-                "dry_run": True,
-                "message": "Syntaxe Netplan validée avec succès (netplan generate OK, aucune modification appliquée).",
-                "generated_yaml": new_yaml,
-            }
-
-        # 3. Application effective via `netplan apply`
-        apply_res = _run_host_cmd(["netplan", "apply"], timeout=20)
-        if apply_res.returncode != 0:
-            if had_existing:
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(previous_content)
-                os.chmod(target_path, 0o600)
-                _run_host_cmd(["netplan", "apply"], timeout=20)
-            raise HTTPException(
-                status_code=500,
-                detail=f"Échec de netplan apply (rollback effectué) : {apply_res.stderr.strip() or apply_res.stdout.strip()}",
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if had_existing:
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write(previous_content)
-            os.chmod(target_path, 0o600)
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'application Netplan : {exc}")
-
-    # Audit log
-    try:
-        db.add(
-            AuditLog(
-                user_id=current_user.id,
-                action=AuditAction.SYSTEM_SETTING_UPDATED if hasattr(AuditAction, "SYSTEM_SETTING_UPDATED") else AuditAction.USER_UPDATED,
-                entity_type="server_network",
-                details={"filename": os.path.basename(target_path), "mode": payload.mode},
-                ip_address=request.client.host if request.client else None,
-            )
-        )
-        await db.commit()
-    except Exception:
-        await db.rollback()
+            await db.commit()
+        except Exception:
+            await db.rollback()
 
     return {
         "success": True,
-        "dry_run": False,
-        "message": "Configuration Netplan validée et appliquée avec succès.",
-        "generated_yaml": new_yaml,
-        "live": _collect_live_network_state(),
+        "dry_run": payload.dry_run,
+        "message": resp.get("message") or "Opération Netplan réussie.",
+        "generated_yaml": resp.get("generated_yaml") or new_yaml,
+        "live": resp.get("live"),
     }
 
 
@@ -397,29 +299,11 @@ async def update_netplan_config(
 async def restore_netplan_backup(
     current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
 ):
-    """Restaure la dernière sauvegarde (.bak) et réapplique Netplan."""
-    target_path = _find_netplan_file()
-    backup_path = target_path + ".bak"
-    if not os.path.exists(backup_path):
-        raise HTTPException(status_code=404, detail="Aucune sauvegarde Netplan (.bak) disponible.")
-
-    shutil.copy2(backup_path, target_path)
-    os.chmod(target_path, 0o600)
-
-    gen_res = _run_host_cmd(["netplan", "generate"], timeout=15)
-    if gen_res.returncode != 0:
-        raise HTTPException(status_code=500, detail=f"Erreur lors de la validation du backup : {gen_res.stderr.strip()}")
-
-    apply_res = _run_host_cmd(["netplan", "apply"], timeout=20)
-    if apply_res.returncode != 0:
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'application du backup : {apply_res.stderr.strip()}")
-
-    with open(target_path, "r", encoding="utf-8") as f:
-        restored_yaml = f.read()
-
+    """Restaure la dernière sauvegarde (.bak) et réapplique Netplan via le helper isolé."""
+    resp = _call_netplan_helper({"action": "restore"})
     return {
         "success": True,
-        "message": "Sauvegarde Netplan restaurée et appliquée avec succès.",
-        "raw_yaml": restored_yaml,
-        "live": _collect_live_network_state(),
+        "message": resp.get("message") or "Sauvegarde restaurée.",
+        "raw_yaml": resp.get("raw_yaml") or "",
+        "live": resp.get("live"),
     }
