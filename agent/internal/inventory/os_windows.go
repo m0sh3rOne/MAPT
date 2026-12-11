@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -65,6 +66,12 @@ func getOSInfoFromRegistry() (caption, displayVersion, build, arch string) {
 	caption = strings.TrimSpace(caption)
 	if caption == "" {
 		caption = "Windows"
+	}
+	// Windows 11 conserve "Windows 10 ..." dans ProductName du registre : build >= 22000 (hors Server) = Windows 11
+	if bldNum, convErr := strconv.Atoi(strings.TrimSpace(bld)); convErr == nil && bldNum >= 22000 {
+		if !strings.Contains(strings.ToLower(caption), "server") {
+			caption = strings.Replace(caption, "Windows 10", "Windows 11", 1)
+		}
 	}
 
 	return caption, dispVer, fullBuild, arch

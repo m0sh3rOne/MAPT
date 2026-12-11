@@ -19,6 +19,20 @@ from app.core.config import settings
 from app.core.security import generate_agent_token
 
 
+def _normalize_windows_os_name(os_name: Optional[str], os_build: Optional[str]) -> Optional[str]:
+    """Corrige la clé registre ProductName de Microsoft qui reste 'Windows 10' sur Windows 11 (build >= 22000)."""
+    if not os_name or not os_build:
+        return os_name
+    if "windows 10" in os_name.lower() and "server" not in os_name.lower():
+        try:
+            major_build = int(str(os_build).strip().split(".")[0])
+            if major_build >= 22000:
+                return os_name.replace("Windows 10", "Windows 11").replace("windows 10", "Windows 11")
+        except (ValueError, IndexError):
+            pass
+    return os_name
+
+
 class AgentService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -211,9 +225,11 @@ class AgentService:
                 updated_device = True
 
         # Mise à jour automatique et dynamique de la version de l'OS si transmise dans le heartbeat
+        effective_build = heartbeat_in.os_build if (heartbeat_in.os_build and heartbeat_in.os_build.strip() and heartbeat_in.os_build.lower() not in ["amd64", "x86_64", "x64"]) else device.os_build
         if heartbeat_in.os_name and heartbeat_in.os_name.strip() and heartbeat_in.os_name.lower() != "windows":
-            if device.os_name != heartbeat_in.os_name:
-                device.os_name = heartbeat_in.os_name
+            norm_os = _normalize_windows_os_name(heartbeat_in.os_name, effective_build)
+            if device.os_name != norm_os:
+                device.os_name = norm_os
                 updated_device = True
         if heartbeat_in.os_version and heartbeat_in.os_version.strip() and heartbeat_in.os_version.lower() != "windows":
             if device.os_version != heartbeat_in.os_version:
@@ -222,6 +238,10 @@ class AgentService:
         if heartbeat_in.os_build and heartbeat_in.os_build.strip() and heartbeat_in.os_build.lower() not in ["amd64", "x86_64", "x64"]:
             if device.os_build != heartbeat_in.os_build:
                 device.os_build = heartbeat_in.os_build
+                updated_device = True
+            norm_existing = _normalize_windows_os_name(device.os_name, heartbeat_in.os_build)
+            if norm_existing and device.os_name != norm_existing:
+                device.os_name = norm_existing
                 updated_device = True
 
         if updated_device:
@@ -461,9 +481,11 @@ class AgentService:
 
         # Si l'inventaire contient les informations d'OS détaillées (type winver)
         updated_os = False
+        inv_build = inventory_in.os_build if (inventory_in.os_build and inventory_in.os_build.strip() and inventory_in.os_build.lower() not in ["amd64", "x86_64", "x64"]) else device.os_build
         if inventory_in.os_caption and inventory_in.os_caption.strip() and inventory_in.os_caption.lower() != "windows":
-            if device.os_name != inventory_in.os_caption:
-                device.os_name = inventory_in.os_caption
+            norm_cap = _normalize_windows_os_name(inventory_in.os_caption, inv_build)
+            if device.os_name != norm_cap:
+                device.os_name = norm_cap
                 updated_os = True
         if inventory_in.os_display_version is not None and inventory_in.os_display_version.strip() and inventory_in.os_display_version.lower() != "windows":
             if device.os_version != inventory_in.os_display_version:

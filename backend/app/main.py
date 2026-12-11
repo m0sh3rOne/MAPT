@@ -30,6 +30,14 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS displays JSON;"))
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS display_mode VARCHAR(100);"))
             await conn.execute(text("ALTER TABLE device_inventory ADD COLUMN IF NOT EXISTS audio_devices JSON;"))
+            await conn.execute(text("""
+                UPDATE devices
+                SET os_name = REPLACE(os_name, 'Windows 10', 'Windows 11')
+                WHERE os_name ILIKE '%Windows 10%'
+                  AND os_name NOT ILIKE '%Server%'
+                  AND os_build ~ '^[0-9]+'
+                  AND CAST(split_part(os_build, '.', 1) AS INTEGER) >= 22000;
+            """))
         except Exception as e:
             logger.warning(f"Note on column check: {e}")
 

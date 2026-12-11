@@ -138,6 +138,11 @@ try {
     $bNum = if ($os.BuildNumber) { $os.BuildNumber } else { $regNt.CurrentBuild }
     $fullBuild = if ($ubr) { "$bNum.$ubr" } else { "$bNum" }
     $caption = if ($os.Caption) { $os.Caption.Replace("Microsoft ", "").Trim() } else { "Windows" }
+    try {
+        if ($bNum -and ([int]$bNum -ge 22000) -and ($caption -notmatch "Server")) {
+            $caption = $caption -replace "Windows 10", "Windows 11"
+        }
+    } catch {}
     $arch = if ($os.OSArchitecture) { $os.OSArchitecture } else { "64-bit" }
 
     if ($caption) { $res['os_caption'] = $caption }
