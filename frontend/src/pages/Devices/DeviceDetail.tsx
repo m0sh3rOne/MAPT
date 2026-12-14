@@ -1416,8 +1416,8 @@ foreach ($u in $targets) {
         }
     }
 
-    $freedBytes = 0
     if ($delProfile) {
+        $freeBefore = (Get-PSDrive C).Free
         try {
             $profiles = Get-CimInstance -ClassName Win32_UserProfile | Where-Object {
                 -not $_.Special -and $_.LocalPath -and (
@@ -1428,12 +1428,6 @@ foreach ($u in $targets) {
             if ($profiles) {
                 foreach ($prof in $profiles) {
                     $pPath = $prof.LocalPath
-                    if (Test-Path $pPath) {
-                        try {
-                            $sz = (Get-ChildItem -Path $pPath -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-                            if ($sz) { $freedBytes += $sz }
-                        } catch {}
-                    }
                     Write-Output "Suppression profil WMI : $pPath (SID: $($prof.SID))"
                     Remove-CimInstance -InputObject $prof -ErrorAction Stop
                     $deletedCount++
@@ -1449,8 +1443,6 @@ foreach ($u in $targets) {
         if (Test-Path $userFolder) {
             Write-Output "Nettoyage residuel du dossier $userFolder..."
             try {
-                takeown.exe /F $userFolder /R /D O 2>$null | Out-Null
-                icacls.exe $userFolder /grant "*S-1-5-32-544:F" /T /C /Q 2>$null | Out-Null
                 Remove-Item -Path $userFolder -Recurse -Force -ErrorAction SilentlyContinue
                 if (Test-Path $userFolder) {
                     Write-Warning "Certains fichiers de $userFolder sont encore verrouilles par Windows."
@@ -1461,6 +1453,8 @@ foreach ($u in $targets) {
                 Write-Warning "Erreur nettoyage dossier $userFolder : $($_.Exception.Message)"
             }
         }
+        $freeAfter = (Get-PSDrive C).Free
+        $freedBytes = [math]::Max(0, $freeAfter - $freeBefore)
         $freedMB = [math]::Round($freedBytes / 1MB, 1)
         $totalFreedMB += $freedMB
         Write-Output "Espace libere pour '$u' : $freedMB Mo"
