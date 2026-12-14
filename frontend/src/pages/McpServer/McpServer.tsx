@@ -56,6 +56,32 @@ export const McpServer: React.FC = () => {
   const [editPort, setEditPort] = useState<number>(8080);
   const [editHost, setEditHost] = useState<string>('');
 
+  // Révélation sécurisée de la clé 2FA (MAPT_TOTP_SECRET) après re-authentification Super Admin
+  const [revealPassword, setRevealPassword] = useState('');
+  const [revealedTotpSecret, setRevealedTotpSecret] = useState<string | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const [revealLoading, setRevealLoading] = useState(false);
+
+  const handleRevealTotpSecret = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revealPassword) return;
+    setRevealError(null);
+    setRevealLoading(true);
+    try {
+      const res = await api.revealMcpTotpSecret(revealPassword);
+      if (!res.totp_secret) {
+        setRevealError("Aucune clé 2FA n'est encore enregistrée pour ce compte.");
+      } else {
+        setRevealedTotpSecret(res.totp_secret);
+        setRevealPassword('');
+      }
+    } catch (err: any) {
+      setRevealError(err.response?.data?.detail || 'Mot de passe incorrect.');
+    } finally {
+      setRevealLoading(false);
+    }
+  };
+
   const { data: mcpStatus, isLoading, refetch, isFetching } = useQuery<McpStatus>({
     queryKey: ['mcp-status'],
     queryFn: api.getMcpStatus,
@@ -128,8 +154,22 @@ export const McpServer: React.FC = () => {
   const serverUrl = mcpStatus?.server_url || `http://${defaultHost}:8080/sse`;
   const apiUrl = mcpStatus?.api_url || `http://${defaultHost}/api/v1`;
 
-  const antigravityConfigStr = JSON.stringify(mcpStatus?.config_antigravity || {}, null, 2);
-  const claudeConfigStr = JSON.stringify(mcpStatus?.config_claude_desktop || {}, null, 2);
+  const injectTotpSecret = (cfg: any) => {
+    if (!cfg || !revealedTotpSecret) return cfg || {};
+    const cloned = JSON.parse(JSON.stringify(cfg));
+    const servers = cloned?.mcpServers;
+    if (servers && typeof servers === 'object') {
+      Object.values(servers).forEach((entry: any) => {
+        if (entry?.env) {
+          entry.env.MAPT_TOTP_SECRET = revealedTotpSecret;
+        }
+      });
+    }
+    return cloned;
+  };
+
+  const antigravityConfigStr = JSON.stringify(injectTotpSecret(mcpStatus?.config_antigravity), null, 2);
+  const claudeConfigStr = JSON.stringify(injectTotpSecret(mcpStatus?.config_claude_desktop), null, 2);
   const cursorConfigStr = JSON.stringify(mcpStatus?.config_cursor || {}, null, 2);
   const pythonCliStr = mcpStatus?.config_python_cli || `python mcp/server.py --sse --port 8080`;
 
@@ -345,6 +385,77 @@ export const McpServer: React.FC = () => {
               Sélectionnez votre environnement pour copier directement la configuration MCP dans votre assistant.
             </p>
           </div>
+        </div>
+
+        {/* Révélation sécurisée de la clé 2FA (MAPT_TOTP_SECRET) */}
+        <div className="p-4 rounded-2xl bg-slate-950/80 border border-amber-500/30 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-xs font-bold text-slate-100">
+                Clé secrète 2FA pour MCP (<code className="text-amber-300 font-mono">MAPT_TOTP_SECRET</code>)
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Re-authentification Super Admin requise (journalisée en audit)
+            </span>
+          </div>
+
+          {!revealedTotpSecret ? (
+            <form onSubmit={handleRevealTotpSecret} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                type="password"
+                value={revealPassword}
+                onChange={(e) => setRevealPassword(e.target.value)}
+                placeholder="Confirmez votre mot de passe Super Admin pour afficher la clé 2FA..."
+                className="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none"
+                required
+              />
+              <button
+                type="submit"
+                disabled={revealLoading || !revealPassword}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 disabled:opacity-50"
+              >
+                {revealLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+                <span>Déverrouiller la clé 2FA</span>
+              </button>
+            </form>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex-1 px-3.5 py-2 bg-slate-900 border border-emerald-500/40 rounded-xl font-mono text-xs text-emerald-300 select-all break-all">
+                {revealedTotpSecret}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(revealedTotpSecret, 'totp-secret')}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center space-x-1.5"
+                >
+                  {copiedKey === 'totp-secret' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'totp-secret' ? 'Clé copiée !' : 'Copier la clé'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRevealedTotpSecret(null)}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition"
+                >
+                  Masquer
+                </button>
+              </div>
+            </div>
+          )}
+
+          {revealError && (
+            <p className="text-xs text-rose-400 flex items-center space-x-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{revealError}</span>
+            </p>
+          )}
+          {revealedTotpSecret && (
+            <p className="text-[11px] text-emerald-400/90">
+              La clé est automatiquement injectée dans les blocs JSON ci-dessous — vous pouvez directement cliquer sur « Copier JSON ».
+            </p>
+          )}
         </div>
 
         {/* Client Tabs */}

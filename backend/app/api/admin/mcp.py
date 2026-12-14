@@ -2,10 +2,11 @@ import time
 import json
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, Request, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.security import UserRole
+from app.core.security import UserRole, verify_password
 from app.api.deps import require_roles, get_current_user
 from app.models.user import User
 from app.models.setting import SystemSetting
@@ -262,7 +263,7 @@ async def get_mcp_status(
     req_host = request.headers.get("host", "").split(":")[0] if request.headers.get("host") else "192.168.224.236"
     server_host = custom_host if custom_host else req_host
 
-    scheme = request.url.scheme
+    scheme = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
     api_url = f"{scheme}://{server_host}/api/v1"
     server_url = f"http://{server_host}:{port}/sse"
 
@@ -274,8 +275,9 @@ async def get_mcp_status(
                 "args": ["-m", "mcp.server"],
                 "env": {
                     "MAPT_API_URL": api_url,
-                    "MAPT_USERNAME": "admin",
+                    "MAPT_USERNAME": current_user.username,
                     "MAPT_PASSWORD": "VOTRE_MOT_DE_PASSE",
+                    "MAPT_TOTP_SECRET": "VOTRE_CLE_SECRETE_2FA",
                     "MAPT_VERIFY_SSL": "false"
                 }
             }
@@ -289,8 +291,9 @@ async def get_mcp_status(
                 "args": ["c:/Users/Admin/Documents/Github/MAPT/mcp/server.py"],
                 "env": {
                     "MAPT_API_URL": api_url,
-                    "MAPT_USERNAME": "admin",
+                    "MAPT_USERNAME": current_user.username,
                     "MAPT_PASSWORD": "VOTRE_MOT_DE_PASSE",
+                    "MAPT_TOTP_SECRET": "VOTRE_CLE_SECRETE_2FA",
                     "MAPT_VERIFY_SSL": "false"
                 }
             }
@@ -383,6 +386,47 @@ async def update_mcp_settings(
     await db.commit()
 
     return await get_mcp_status(request, current_user, db)
+
+
+class McpRevealTotpRequest(BaseModel):
+    password: str
+
+
+@router.post("/reveal-totp-secret")
+async def reveal_mcp_totp_secret(
+    payload: McpRevealTotpRequest,
+    request: Request,
+    current_user: User = Depends(require_roles([UserRole.SUPER_ADMIN])),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Révèle la clé secrète TOTP (Base32) du Super Admin connecté après re-vérification
+    de son mot de passe, afin de la copier dans MAPT_TOTP_SECRET pour le serveur MCP.
+    """
+    if not payload.password or not verify_password(payload.password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mot de passe Super Admin incorrect.",
+        )
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action=AuditAction.MCP_SERVER_SETTINGS_UPDATED,
+        entity_type="mcp_server",
+        details={
+            "action": "reveal_totp_secret",
+            "username": current_user.username,
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+    db.add(audit)
+    await db.commit()
+
+    return {
+        "username": current_user.username,
+        "totp_secret": current_user.totp_secret or "",
+        "totp_enabled": bool(current_user.totp_enabled),
+    }
 
 
 @router.post("/test-connection", response_model=McpTestConnectionResponse)

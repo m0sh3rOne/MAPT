@@ -458,6 +458,10 @@ export const api = {
     const res = await apiClient.post('/admin/mcp/test-connection', payload || {});
     return res.data;
   },
+  revealMcpTotpSecret: async (password: string): Promise<{ username: string; totp_secret: string; totp_enabled: boolean }> => {
+    const res = await apiClient.post('/admin/mcp/reveal-totp-secret', { password });
+    return res.data;
+  },
 
   // Windows User Profile Backup & Migration
   getProfiles: async (params?: { search?: string; status?: string; skip?: number; limit?: number }): Promise<UserProfileBackup[]> => {
