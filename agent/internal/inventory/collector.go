@@ -211,7 +211,36 @@ try {
             $isAdm = $adminMembers -contains $uname -or $adminMembers -contains $ntAccount
             $isLogged = [bool]$_.Loaded -or ($activeUser -and ($activeUser -ieq $ntAccount -or $activeUser.Split('\')[-1] -ieq $uname))
 
-            $lastLogonStr = if ($_.LastUseTime) { $_.LastUseTime.ToString('o') } else { $null }
+            # Déterminer la VRAIE date de dernière connexion/déconnexion (méthode GPO Windows)
+            # Win32_UserProfile.LastUseTime est faussé par Windows Update / Defender qui touchent NTUSER.DAT
+            $realLastUse = $null
+            try {
+                $regProf = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue
+                if ($regProf) {
+                    $candidates = @()
+                    if ($null -ne $regProf.LocalProfileUnloadTimeHigh -and $null -ne $regProf.LocalProfileUnloadTimeLow) {
+                        $ftUnload = ([uint64]([uint32]$regProf.LocalProfileUnloadTimeHigh) -shl 32) -bor [uint64]([uint32]$regProf.LocalProfileUnloadTimeLow)
+                        if ($ftUnload -gt 0) { $candidates += [DateTime]::FromFileTime([int64]$ftUnload) }
+                    }
+                    if ($null -ne $regProf.LocalProfileLoadTimeHigh -and $null -ne $regProf.LocalProfileLoadTimeLow) {
+                        $ftLoad = ([uint64]([uint32]$regProf.LocalProfileLoadTimeHigh) -shl 32) -bor [uint64]([uint32]$regProf.LocalProfileLoadTimeLow)
+                        if ($ftLoad -gt 0) { $candidates += [DateTime]::FromFileTime([int64]$ftLoad) }
+                    }
+                    if ($candidates.Count -gt 0) {
+                        $realLastUse = ($candidates | Sort-Object -Descending | Select-Object -First 1)
+                    }
+                }
+            } catch {}
+            if (-not $realLastUse -and $_.LocalPath) {
+                $usrClass = Join-Path $_.LocalPath "AppData\Local\Microsoft\Windows\UsrClass.dat"
+                if (Test-Path $usrClass) {
+                    try { $realLastUse = (Get-Item $usrClass -Force -ErrorAction SilentlyContinue).LastWriteTime } catch {}
+                }
+            }
+            if (-not $realLastUse -and $_.LastUseTime) {
+                $realLastUse = $_.LastUseTime
+            }
+            $lastLogonStr = if ($realLastUse) { $realLastUse.ToString('o') } else { $null }
             $key = $uname.ToLower()
 
             if ($userDict.ContainsKey($key)) {
