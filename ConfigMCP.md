@@ -52,9 +52,10 @@ Le serveur **MAPT MCP (Model Context Protocol)** permet à un assistant d'intell
         "c:/chemin/vers/MAPT/mcp/server.py"
       ],
       "env": {
-        "MAPT_API_URL": "http://<IP_SERVEUR_MAPT>/api/v1",
+        "MAPT_API_URL": "https://<IP_SERVEUR_MAPT>/api/v1",
         "MAPT_USERNAME": "admin",
         "MAPT_PASSWORD": "VOTRE_MOT_DE_PASSE",
+        "MAPT_TOTP_SECRET": "CLE_SECRETE_2FA_OPTIONNELLE",
         "MAPT_VERIFY_SSL": "false"
       }
     }
@@ -80,9 +81,10 @@ Le serveur **MAPT MCP (Model Context Protocol)** permet à un assistant d'intell
         "C:\\chemin\\vers\\MAPT\\mcp\\server.py"
       ],
       "env": {
-        "MAPT_API_URL": "http://<IP_SERVEUR_MAPT>/api/v1",
+        "MAPT_API_URL": "https://<IP_SERVEUR_MAPT>/api/v1",
         "MAPT_USERNAME": "admin",
         "MAPT_PASSWORD": "VOTRE_MOT_DE_PASSE",
+        "MAPT_TOTP_SECRET": "CLE_SECRETE_2FA_OPTIONNELLE",
         "MAPT_VERIFY_SSL": "false"
       }
     }

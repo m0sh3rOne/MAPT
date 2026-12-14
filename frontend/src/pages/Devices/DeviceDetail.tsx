@@ -326,11 +326,14 @@ try {
   const [createPostScriptIds, setCreatePostScriptIds] = useState<string[]>([]);
   const [selectedPostScriptToAdd, setSelectedPostScriptToAdd] = useState('');
 
-  // Delete Local User & Profile form state
+  // Gestion des Profils (suppression en lot) form state
   const [deleteUsername, setDeleteUsername] = useState('');
+  const [selectedProfilesToDelete, setSelectedProfilesToDelete] = useState<string[]>([]);
+  const [profileFilterMode, setProfileFilterMode] = useState<'all' | 'domain' | 'local' | 'inactive60'>('all');
+  const [profileSearchQuery, setProfileSearchQuery] = useState('');
   const [deleteProfileFiles, setDeleteProfileFiles] = useState(true);
-  const [deleteLocalAccount, setDeleteLocalAccount] = useState(true);
-  const [deleteForceLogoff, setDeleteForceLogoff] = useState(true);
+  const [deleteLocalAccount, setDeleteLocalAccount] = useState(false);
+  const [deleteForceLogoff, setDeleteForceLogoff] = useState(false);
 
   // Logs inspection modal
   const [selectedActionForLogs, setSelectedActionForLogs] = useState<DeviceActionHistory | null>(null);
@@ -1313,112 +1316,184 @@ ${postScriptsPs}
     setActiveModal(null);
   };
 
+  const getProfileAgeDays = (lastLogon?: string | null): number | null => {
+    if (!lastLogon) return null;
+    const d = new Date(lastLogon);
+    if (isNaN(d.getTime())) return null;
+    return Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  };
+
+  const isSystemProtectedAccount = (name?: string): boolean => {
+    if (!name) return true;
+    const lower = name.toLowerCase();
+    return (
+      lower.endsWith('$') ||
+      lower === 'administrator' ||
+      lower === 'administrateur' ||
+      lower === 'defaultaccount' ||
+      lower === 'wdagutilityaccount' ||
+      lower === 'guest' ||
+      lower === 'invité' ||
+      lower === 'invite' ||
+      lower === 'system'
+    );
+  };
+
+  const toggleProfileSelection = (name: string) => {
+    setSelectedProfilesToDelete((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+    );
+  };
+
   const handleDeleteLocalUser = (e: React.FormEvent) => {
     e.preventDefault();
-    const u = deleteUsername.trim();
-    if (!u) return;
+    const extra = deleteUsername.trim();
+    const targets = Array.from(
+      new Set([
+        ...selectedProfilesToDelete.map((s) => s.trim()).filter(Boolean),
+        ...(extra ? [extra] : []),
+      ])
+    );
+    if (targets.length === 0) return;
 
-    if (!confirm(`Confirmez-vous la suppression ${deleteProfileFiles ? 'du profil et fichiers Windows' : ''} ${deleteLocalAccount ? 'et du compte ' + u : ''} sur ${device.hostname} ?`)) {
+    const previewList = targets.length <= 5
+      ? targets.join(', ')
+      : `${targets.slice(0, 5).join(', ')} (+${targets.length - 5} autre(s))`;
+
+    if (
+      !confirm(
+        `Confirmez-vous la suppression en lot de ${targets.length} profil(s) (${previewList}) sur ${device.hostname} ?\n\n` +
+        `${deleteProfileFiles ? '• Profils Windows & fichiers (C:\\Users\\...) : OUI\n' : ''}` +
+        `${deleteLocalAccount ? '• Comptes locaux SAM (si locaux) : OUI\n' : ''}` +
+        `${deleteForceLogoff ? '• Déconnexion forcée des sessions actives : OUI' : ''}`
+      )
+    ) {
       return;
     }
 
     const delProfile = deleteProfileFiles;
     const delAccount = deleteLocalAccount;
     const forceLogoff = deleteForceLogoff;
+    const targetsPsArray = targets
+      .map((t) => `"${t.replace(/"/g, '`"').replace(/\$/g, '`$')}"`)
+      .join(', ');
 
     const psScript = `
-$u = "${u.replace(/"/g, '`"')}"
+$targets = @(${targetsPsArray})
 $delProfile = $${delProfile ? 'True' : 'False'}
 $delAccount = $${delAccount ? 'True' : 'False'}
 $forceLogoff = $${forceLogoff ? 'True' : 'False'}
+$totalFreedMB = 0
+$deletedCount = 0
 
-Write-Output "=== Suppression Profil / Compte : $u sur $env:COMPUTERNAME ==="
+Write-Output "=== Gestion des Profils : Suppression en lot ($($targets.Count) cible(s)) sur $env:COMPUTERNAME ==="
 
-if ($forceLogoff) {
-    try {
-        $sessions = quser 2>$null
-        if ($sessions) {
-            foreach ($line in $sessions) {
-                if ($line -match $u) {
-                    $parts = ($line -replace '\\s+', ' ').Trim().Split(' ')
-                    $sessionId = $null
-                    foreach ($part in $parts) {
-                        if ($part -match '^\\d+$') { $sessionId = $part; break }
-                    }
-                    if ($sessionId) {
-                        Write-Output "Deconnexion forcee session ID: $sessionId pour $u"
-                        logoff $sessionId 2>$null
-                        Start-Sleep -Seconds 2
+foreach ($u in $targets) {
+    Write-Output ""
+    Write-Output "--- Traitement de '$u' ---"
+
+    if ($forceLogoff) {
+        try {
+            $sessions = quser 2>$null
+            if ($sessions) {
+                foreach ($line in $sessions) {
+                    if ($line -match ("(?i)\\b" + [regex]::Escape($u) + "\\b")) {
+                        $parts = ($line -replace '\\s+', ' ').Trim().Split(' ')
+                        $sessionId = $null
+                        foreach ($part in $parts) {
+                            if ($part -match '^\\d+$') { $sessionId = $part; break }
+                        }
+                        if ($sessionId) {
+                            Write-Output "Deconnexion forcee session ID $sessionId pour $u"
+                            logoff $sessionId 2>$null
+                            Start-Sleep -Seconds 2
+                        }
                     }
                 }
             }
+        } catch {
+            Write-Warning "Erreur tentative deconnexion pour $u : $($_.Exception.Message)"
         }
-    } catch {
-        Write-Warning "Erreur tentative deconnexion: $($_.Exception.Message)"
-    }
-}
-
-if ($delProfile) {
-    Write-Output "Recherche et suppression du profil Windows WMI pour '$u'..."
-    try {
-        $profiles = Get-CimInstance -ClassName Win32_UserProfile | Where-Object { 
-            $_.LocalPath -and ($_.LocalPath.Split('\\')[-1] -ieq $u -or $_.LocalPath.EndsWith("\\$u", [System.StringComparison]::InvariantCultureIgnoreCase))
-        }
-        if ($profiles) {
-            foreach ($prof in $profiles) {
-                Write-Output "Suppression du profil WMI : $($prof.LocalPath)"
-                Remove-CimInstance -InputObject $prof -ErrorAction Stop
-            }
-            Write-Output "Profil WMI supprime avec succes."
-        } else {
-            Write-Output "Aucun profil WMI trouve correspondant a '$u'."
-        }
-    } catch {
-        Write-Warning "Erreur suppression WMI Win32_UserProfile: $($_.Exception.Message)"
     }
 
-    $userFolder = "C:\\Users\\$u"
-    if (Test-Path $userFolder) {
-        Write-Output "Nettoyage du dossier de profil $userFolder..."
+    $freedBytes = 0
+    if ($delProfile) {
         try {
-            takeown.exe /F $userFolder /R /D O 2>$null
-            icacls.exe $userFolder /grant "*S-1-5-32-544:F" /T /C /Q 2>$null
-            Remove-Item -Path $userFolder -Recurse -Force -ErrorAction SilentlyContinue
-            if (Test-Path $userFolder) {
-                Write-Warning "Certains fichiers du dossier $userFolder sont verrouilles par Windows."
+            $profiles = Get-CimInstance -ClassName Win32_UserProfile | Where-Object {
+                -not $_.Special -and $_.LocalPath -and (
+                    $_.LocalPath.Split('\\')[-1] -ieq $u -or
+                    $_.LocalPath.Split('\\')[-1] -ilike "$u.*"
+                )
+            }
+            if ($profiles) {
+                foreach ($prof in $profiles) {
+                    $pPath = $prof.LocalPath
+                    if (Test-Path $pPath) {
+                        try {
+                            $sz = (Get-ChildItem -Path $pPath -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                            if ($sz) { $freedBytes += $sz }
+                        } catch {}
+                    }
+                    Write-Output "Suppression profil WMI : $pPath (SID: $($prof.SID))"
+                    Remove-CimInstance -InputObject $prof -ErrorAction Stop
+                    $deletedCount++
+                }
             } else {
-                Write-Output "Dossier de fichiers $userFolder supprime avec succes."
+                Write-Output "Aucun profil WMI trouve pour '$u'."
             }
         } catch {
-            Write-Warning "Erreur suppression dossier $userFolder : $($_.Exception.Message)"
+            Write-Warning "Erreur suppression WMI pour '$u' : $($_.Exception.Message)"
         }
-    }
-}
 
-if ($delAccount) {
-    Write-Output "Suppression du compte utilisateur local '$u'..."
-    try {
-        Remove-LocalUser -Name $u -ErrorAction Stop
-        Write-Output "Compte local '$u' supprime avec succes via Remove-LocalUser."
-    } catch {
+        $userFolder = "C:\\Users\\$u"
+        if (Test-Path $userFolder) {
+            Write-Output "Nettoyage residuel du dossier $userFolder..."
+            try {
+                takeown.exe /F $userFolder /R /D O 2>$null | Out-Null
+                icacls.exe $userFolder /grant "*S-1-5-32-544:F" /T /C /Q 2>$null | Out-Null
+                Remove-Item -Path $userFolder -Recurse -Force -ErrorAction SilentlyContinue
+                if (Test-Path $userFolder) {
+                    Write-Warning "Certains fichiers de $userFolder sont encore verrouilles par Windows."
+                } else {
+                    Write-Output "Dossier $userFolder supprime."
+                }
+            } catch {
+                Write-Warning "Erreur nettoyage dossier $userFolder : $($_.Exception.Message)"
+            }
+        }
+        $freedMB = [math]::Round($freedBytes / 1MB, 1)
+        $totalFreedMB += $freedMB
+        Write-Output "Espace libere pour '$u' : $freedMB Mo"
+    }
+
+    if ($delAccount) {
         try {
-            net user "$u" /delete
-            Write-Output "Compte local '$u' supprime via net.exe."
+            $localObj = Get-LocalUser -Name $u -ErrorAction SilentlyContinue
+            if ($localObj) {
+                Remove-LocalUser -Name $u -ErrorAction Stop
+                Write-Output "Compte local SAM '$u' supprime."
+            } else {
+                Write-Output "'$u' n'est pas un compte local SAM (compte de domaine conserve dans AD)."
+            }
         } catch {
-            Write-Warning "Impossible de supprimer le compte local '$u' (compte de domaine ou deja supprime)."
+            Write-Warning "Impossible de supprimer le compte local '$u' : $($_.Exception.Message)"
         }
     }
 }
 
-Write-Output "Operation terminee avec succes pour '$u'."
+Write-Output ""
+Write-Output "=== Resume : $deletedCount profil(s) WMI supprime(s) | Espace total libere : $([math]::Round($totalFreedMB, 1)) Mo ==="
 `.trim();
 
     const base64Encoded = encodePowerShellUtf16Base64(psScript);
     const cmd = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${base64Encoded}`;
 
     createActionMutation.mutate({
-      name: `👤🗑️ Supprimer profil/compte (${u}) - ${device.hostname}`,
-      description: `Suppression ${delProfile ? 'du profil et fichiers' : ''} ${delAccount ? 'et du compte ' + u : ''}`,
+      name:
+        targets.length === 1
+          ? `👤🗑️ Supprimer profil (${targets[0]}) - ${device.hostname}`
+          : `👥🗑️ Purge en lot (${targets.length} profils) - ${device.hostname}`,
+      description: `Gestion des profils : suppression de ${previewList}`,
       deployment_type: 'command',
       custom_command: cmd,
       target_all_devices: false,
@@ -1427,6 +1502,8 @@ Write-Output "Operation terminee avec succes pour '$u'."
       schedule_type: 'immediate',
       is_recurring: false,
     });
+    setSelectedProfilesToDelete([]);
+    setDeleteUsername('');
     setActiveModal(null);
   };
 
@@ -3472,7 +3549,10 @@ Write-Output "Operation terminee avec succes pour '$u'."
 
                                   <button
                                     onClick={() => {
-                                      setDeleteUsername(u.name);
+                                      setSelectedProfilesToDelete([u.name]);
+                                      setDeleteUsername('');
+                                      setProfileFilterMode('all');
+                                      setProfileSearchQuery('');
                                       setDeleteProfileFiles(true);
                                       setDeleteLocalAccount(!isDomain);
                                       setDeleteForceLogoff(isConnected);
@@ -3704,13 +3784,16 @@ Write-Output "Operation terminee avec succes pour '$u'."
                 </p>
               </div>
 
-              {/* Card 9: Supprimer un Profil / Compte */}
+              {/* Card 9: Gestion des Profils (suppression en lot) */}
               <div
                 onClick={() => {
+                  setSelectedProfilesToDelete([]);
                   setDeleteUsername('');
+                  setProfileFilterMode('all');
+                  setProfileSearchQuery('');
                   setDeleteProfileFiles(true);
-                  setDeleteLocalAccount(true);
-                  setDeleteForceLogoff(true);
+                  setDeleteLocalAccount(false);
+                  setDeleteForceLogoff(false);
                   setActiveModal('delete_user');
                 }}
                 className="group bg-slate-900/90 hover:bg-slate-850 border border-slate-800 hover:border-rose-500/50 rounded-2xl p-5 cursor-pointer transition shadow-sm hover:shadow-lg hover:shadow-rose-950/20"
@@ -3720,12 +3803,12 @@ Write-Output "Operation terminee avec succes pour '$u'."
                     <UserX className="w-5 h-5" />
                   </div>
                   <span className="text-[11px] font-semibold text-slate-500 group-hover:text-rose-400 transition flex items-center gap-1">
-                    Supprimer <Play className="w-3 h-3 fill-current" />
+                    Gérer <Play className="w-3 h-3 fill-current" />
                   </span>
                 </div>
-                <h3 className="text-sm font-bold text-slate-100 mb-1">Supprimer un Profil Local</h3>
+                <h3 className="text-sm font-bold text-slate-100 mb-1">Gestion des Profils</h3>
                 <p className="text-xs text-slate-400">
-                  Purge le profil Windows (fichiers C:\Users\..., ruche WMI) et supprime le compte utilisateur local.
+                  Sélectionnez plusieurs profils Windows (domaine ou locaux) à purger en lot pour libérer de l'espace disque.
                 </p>
               </div>
 
@@ -5507,130 +5590,288 @@ Write-Output "Operation terminee avec succes pour '$u'."
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 9: DELETE LOCAL USER & PROFILE                                      */}
+      {/* MODAL 9: GESTION DES PROFILS (SUPPRESSION EN LOT)                         */}
       {/* ========================================================================= */}
-      {activeModal === 'delete_user' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-3 text-rose-400">
-                <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-xl">
-                  <UserX className="w-5 h-5 text-rose-400" />
+      {activeModal === 'delete_user' && (() => {
+        const allUsers = inventory?.local_users || [];
+        const filteredUsers = allUsers.filter((u) => {
+          const isDomain = u.account_type === 'Domaine' || Boolean(u.domain && u.domain.toLowerCase() !== (device.hostname || '').toLowerCase());
+          const ageDays = getProfileAgeDays(u.last_logon);
+          if (profileFilterMode === 'domain' && !isDomain) return false;
+          if (profileFilterMode === 'local' && isDomain) return false;
+          if (profileFilterMode === 'inactive60' && (ageDays === null || ageDays < 60)) return false;
+          if (profileSearchQuery.trim()) {
+            const q = profileSearchQuery.toLowerCase();
+            const hay = `${u.name} ${u.domain || ''} ${u.full_name || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        const selectableFiltered = filteredUsers.filter((u) => !isSystemProtectedAccount(u.name) && !u.is_logged_in);
+        const totalSelected = selectedProfilesToDelete.length + (deleteUsername.trim() && !selectedProfilesToDelete.includes(deleteUsername.trim()) ? 1 : 0);
+
+        const selectOldDomainNonAdmin = () => {
+          const matching = allUsers
+            .filter((u) => {
+              const isDomain = u.account_type === 'Domaine' || Boolean(u.domain && u.domain.toLowerCase() !== (device.hostname || '').toLowerCase());
+              const ageDays = getProfileAgeDays(u.last_logon);
+              return isDomain && !u.is_admin && !u.is_logged_in && !isSystemProtectedAccount(u.name) && ageDays !== null && ageDays >= 60;
+            })
+            .map((u) => u.name);
+          setSelectedProfilesToDelete(Array.from(new Set(matching)));
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3 text-rose-400">
+                  <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-xl">
+                    <UserX className="w-5 h-5 text-rose-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-100">Gestion des Profils — Suppression en lot</h3>
+                    <p className="text-xs text-slate-400">
+                      Cible : {device.hostname} • {allUsers.length} profil(s) détecté(s) • <strong className="text-rose-400">{totalSelected} sélectionné(s)</strong>
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-100">Supprimer un Profil / Compte Local</h3>
-                  <p className="text-xs text-slate-400">Cible : {device.hostname}</p>
-                </div>
+                <button onClick={() => setActiveModal(null)} className="text-slate-500 hover:text-slate-300">
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button onClick={() => setActiveModal(null)} className="text-slate-500 hover:text-slate-300">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <form onSubmit={handleDeleteLocalUser} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1.5">
-                  Nom d'utilisateur ciblé <span className="text-rose-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={deleteUsername}
-                  onChange={(e) => setDeleteUsername(e.target.value)}
-                  placeholder="ex: stagiaire, jdupont, eleve..."
-                  required
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-rose-500 font-mono"
-                />
+              <form onSubmit={handleDeleteLocalUser} className="space-y-4 text-xs flex-1 flex flex-col min-h-0">
+                {/* Barre de recherche & filtres */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={profileSearchQuery}
+                    onChange={(e) => setProfileSearchQuery(e.target.value)}
+                    placeholder="Filtrer par nom ou domaine..."
+                    className="flex-1 min-w-[180px] px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-rose-500 font-mono"
+                  />
+                  <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                    {([
+                      ['all', 'Tous'],
+                      ['domain', 'Domaine'],
+                      ['local', 'Locaux'],
+                      ['inactive60', '> 60 jours'],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setProfileFilterMode(key)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
+                          profileFilterMode === key
+                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                {/* Suggestions for existing users */}
-                {inventory?.local_users && inventory.local_users.length > 0 && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500">Choisir parmi les profils détectés :</span>
-                    {inventory.local_users
-                      .filter((u) => u.name?.toLowerCase() !== 'administrateur' && u.name?.toLowerCase() !== 'administrator' && u.name?.toLowerCase() !== 'defaultaccount')
-                      .slice(0, 8)
-                      .map((u) => (
-                        <button
-                          key={u.name}
-                          type="button"
-                          onClick={() => setDeleteUsername(u.name)}
-                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] font-mono text-rose-300 transition"
+                {/* Actions rapides de sélection */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={selectOldDomainNonAdmin}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold transition"
+                    >
+                      Sélectionner Domaine &gt; 60j (non-admin)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedProfilesToDelete(
+                          Array.from(new Set([...selectedProfilesToDelete, ...selectableFiltered.filter((u) => !u.is_admin).map((u) => u.name)]))
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+                    >
+                      Cocher filtrés (non-admin)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfilesToDelete([])}
+                      className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800 transition"
+                    >
+                      Tout décocher
+                    </button>
+                  </div>
+                  <span className="text-slate-500 font-mono">
+                    {filteredUsers.length} affiché(s)
+                  </span>
+                </div>
+
+                {/* Liste des profils avec cases à cocher */}
+                <div className="border border-slate-800 rounded-xl bg-slate-950/70 overflow-y-auto max-h-[260px] divide-y divide-slate-800/70">
+                  {filteredUsers.length === 0 ? (
+                    <div className="p-6 text-center text-slate-500">
+                      Aucun profil ne correspond à ce filtre.
+                    </div>
+                  ) : (
+                    filteredUsers.map((u) => {
+                      const isDomain = u.account_type === 'Domaine' || Boolean(u.domain && u.domain.toLowerCase() !== (device.hostname || '').toLowerCase());
+                      const isProtected = isSystemProtectedAccount(u.name);
+                      const isChecked = selectedProfilesToDelete.includes(u.name);
+                      const ageDays = getProfileAgeDays(u.last_logon);
+                      const isOld = ageDays !== null && ageDays >= 60;
+
+                      return (
+                        <label
+                          key={`${u.domain || 'local'}-${u.name}`}
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition ${
+                            isProtected
+                              ? 'opacity-45 cursor-not-allowed'
+                              : isChecked
+                              ? 'bg-rose-500/10 cursor-pointer'
+                              : 'hover:bg-slate-900/80 cursor-pointer'
+                          }`}
                         >
-                          {u.name}
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={isProtected}
+                              checked={isChecked}
+                              onChange={() => !isProtected && toggleProfileSelection(u.name)}
+                              className="rounded bg-slate-950 border-slate-700 text-rose-500 focus:ring-0 focus:ring-offset-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-bold text-slate-200 truncate">{u.name}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                    isDomain
+                                      ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
+                                      : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                                  }`}
+                                >
+                                  {isDomain ? 'Domaine' : 'Local'}
+                                </span>
+                                {u.is_admin && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                                    Admin
+                                  </span>
+                                )}
+                                {u.is_logged_in && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                    Connecté
+                                  </span>
+                                )}
+                                {isProtected && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400">
+                                    Système protégé
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono truncate">
+                                {u.domain ? `${u.domain}\\${u.name}` : u.name}
+                                {u.full_name && u.full_name !== u.name ? ` — ${u.full_name}` : ''}
+                              </div>
+                            </div>
+                          </div>
 
-              <div className="p-3.5 bg-rose-950/20 border border-rose-900/40 rounded-xl space-y-3">
-                <label className="flex items-start space-x-3 cursor-pointer select-none">
+                          <div className="text-right shrink-0">
+                            <div className="font-mono text-[11px] text-slate-300">
+                              {u.last_logon ? new Date(u.last_logon).toLocaleDateString('fr-FR') : 'Jamais / Inconnue'}
+                            </div>
+                            {ageDays !== null && (
+                              <span
+                                className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                                  isOld
+                                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                il y a {ageDays} j
+                              </span>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Ajout manuel optionnel */}
+                <div className="flex items-center gap-2">
                   <input
-                    type="checkbox"
-                    checked={deleteProfileFiles}
-                    onChange={(e) => setDeleteProfileFiles(e.target.checked)}
-                    className="mt-0.5 rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
+                    type="text"
+                    value={deleteUsername}
+                    onChange={(e) => setDeleteUsername(e.target.value)}
+                    placeholder="Autre profil non listé (optionnel, ex: ancien_eleve)"
+                    className="flex-1 px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 placeholder-slate-600 focus:outline-none focus:border-rose-500 font-mono"
                   />
-                  <div>
-                    <span className="font-semibold text-slate-200">Supprimer le profil Windows et ses fichiers (C:\Users\...)</span>
-                    <p className="text-slate-400 text-[11px] mt-0.5">
-                      Supprime la ruche WMI Win32_UserProfile, le dossier utilisateur et tous ses documents/téléchargements/AppData.
-                    </p>
-                  </div>
-                </label>
+                </div>
 
-                <label className="flex items-start space-x-3 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={deleteLocalAccount}
-                    onChange={(e) => setDeleteLocalAccount(e.target.checked)}
-                    className="mt-0.5 rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
-                  />
-                  <div>
-                    <span className="font-semibold text-slate-200">Supprimer le compte local de la base SAM</span>
-                    <p className="text-slate-400 text-[11px] mt-0.5">
-                      Supprime définitivement le compte utilisateur local du système (Remove-LocalUser).
-                    </p>
-                  </div>
-                </label>
+                {/* Options de purge */}
+                <div className="p-3 bg-rose-950/20 border border-rose-900/40 rounded-xl space-y-2">
+                  <label className="flex items-center space-x-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deleteProfileFiles}
+                      onChange={(e) => setDeleteProfileFiles(e.target.checked)}
+                      className="rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
+                    />
+                    <span className="font-semibold text-slate-200">
+                      Supprimer les profils Windows et dossiers (WMI Win32_UserProfile + C:\Users\...)
+                    </span>
+                  </label>
 
-                <label className="flex items-start space-x-3 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={deleteForceLogoff}
-                    onChange={(e) => setDeleteForceLogoff(e.target.checked)}
-                    className="mt-0.5 rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
-                  />
-                  <div>
-                    <span className="font-semibold text-slate-200">Fermer la session si l'utilisateur est actuellement connecté</span>
-                    <p className="text-slate-400 text-[11px] mt-0.5">
-                      Déconnecte immédiatement la session active pour déverrouiller les fichiers du profil.
-                    </p>
-                  </div>
-                </label>
-              </div>
+                  <label className="flex items-center space-x-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deleteLocalAccount}
+                      onChange={(e) => setDeleteLocalAccount(e.target.checked)}
+                      className="rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
+                    />
+                    <span className="text-slate-300">
+                      Supprimer aussi le compte local SAM <span className="text-slate-500">(uniquement pour les comptes locaux, ne touche jamais Active Directory)</span>
+                    </span>
+                  </label>
 
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800/60">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal(null)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-xl"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={createActionMutation.isPending || !deleteUsername.trim()}
-                  className="flex items-center space-x-2 px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-semibold rounded-xl shadow-lg shadow-rose-950/50 disabled:opacity-50"
-                >
-                  {createActionMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Confirmer la suppression</span>
-                </button>
-              </div>
-            </form>
+                  <label className="flex items-center space-x-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deleteForceLogoff}
+                      onChange={(e) => setDeleteForceLogoff(e.target.checked)}
+                      className="rounded bg-slate-950 border-slate-800 text-rose-500 focus:ring-0 focus:ring-offset-0"
+                    />
+                    <span className="text-slate-300">
+                      Forcer la déconnexion si une session sélectionnée est active
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end space-x-3 pt-2 border-t border-slate-800/60">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-xl"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={createActionMutation.isPending || totalSelected === 0}
+                    className="flex items-center space-x-2 px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-semibold rounded-xl shadow-lg shadow-rose-950/50 disabled:opacity-50"
+                  >
+                    {createActionMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Supprimer la sélection ({totalSelected})</span>
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL 7: ACTION LOGS INSPECTOR                                            */}

@@ -16,6 +16,10 @@ import sys
 import os
 import json
 import base64
+import hashlib
+import hmac
+import struct
+import time
 import urllib.request
 import urllib.error
 import ssl
@@ -32,26 +36,42 @@ logging.basicConfig(
 logger = logging.getLogger("mapt-mcp")
 
 # Configuration par défaut
-DEFAULT_API_URL = os.environ.get("MAPT_API_URL", "http://localhost:8088/api/v1").rstrip("/")
+DEFAULT_API_URL = os.environ.get("MAPT_API_URL", "https://localhost/api/v1").rstrip("/")
 DEFAULT_USERNAME = os.environ.get("MAPT_USERNAME", "admin")
 DEFAULT_PASSWORD = os.environ.get("MAPT_PASSWORD", "")
+DEFAULT_TOTP_SECRET = os.environ.get("MAPT_TOTP_SECRET", "").strip()
 DEFAULT_VERIFY_SSL = os.environ.get("MAPT_VERIFY_SSL", "false").lower() in ("true", "1", "yes")
 
 
+def _generate_totp(secret: str, interval: int = 30, digits: int = 6) -> str:
+    """Génère un code TOTP RFC 6238 sans dépendance externe."""
+    normalized = secret.strip().replace(" ", "").upper()
+    padding = "=" * ((8 - len(normalized) % 8) % 8)
+    key = base64.b32decode(normalized + padding, casefold=True)
+    counter = int(time.time() // interval)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % (10 ** digits)
+    return str(code_int).zfill(digits)
+
+
 class MaptApiClient:
-    """Client REST pour l'API MAPT avec gestion de session et rafraîchissement automatique de token."""
+    """Client REST pour l'API MAPT avec gestion de session, 2FA TOTP et rafraîchissement automatique de token."""
 
     def __init__(
         self,
         base_url: str = DEFAULT_API_URL,
         username: str = DEFAULT_USERNAME,
         password: str = DEFAULT_PASSWORD,
-        verify_ssl: bool = DEFAULT_VERIFY_SSL
+        verify_ssl: bool = DEFAULT_VERIFY_SSL,
+        totp_secret: str = DEFAULT_TOTP_SECRET,
     ):
         self.base_url = base_url.rstrip("/")
         self.username = username
         self.password = password
         self.verify_ssl = verify_ssl
+        self.totp_secret = totp_secret
         self.token: Optional[str] = None
 
         # Contexte SSL
@@ -81,6 +101,25 @@ class MaptApiClient:
         try:
             with urllib.request.urlopen(req, context=self.ssl_context, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+                if data.get("requires_2fa"):
+                    mfa_token = data.get("mfa_token")
+                    if not self.totp_secret:
+                        raise RuntimeError(
+                            "Le compte MAPT exige le 2FA (TOTP). Définissez MAPT_TOTP_SECRET dans la configuration MCP "
+                            "(clé manuelle affichée sous le QR code) ou utilisez un compte dédiée sans 2FA."
+                        )
+                    totp_code = _generate_totp(self.totp_secret)
+                    verify_req = urllib.request.Request(
+                        f"{self.base_url}/auth/2fa/verify",
+                        data=json.dumps({"mfa_token": mfa_token, "code": totp_code}).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "User-Agent": "MAPT-MCP-Server/1.0.0"
+                        },
+                        method="POST"
+                    )
+                    with urllib.request.urlopen(verify_req, context=self.ssl_context, timeout=15) as vresp:
+                        data = json.loads(vresp.read().decode("utf-8"))
                 self.token = data.get("access_token")
                 if not self.token:
                     raise ValueError("Pas d'access_token retourné par MAPT.")
