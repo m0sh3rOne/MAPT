@@ -2,6 +2,7 @@ package download
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ func NewDownloader() *Downloader {
 	return &Downloader{
 		client: &http.Client{
 			Timeout: 30 * time.Minute,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			},
 		},
 	}
 }

@@ -43,11 +43,11 @@ export const Navbar: React.FC = () => {
   const serverUrl = `${window.location.protocol}//${customHost}${effectivePort}/api/v1`;
   const baseScriptUrl = `${window.location.protocol}//${customHost}${effectivePort}`;
 
-  // Commande universelle PowerShell (PS 2.0 à 7+)
-  const universalPs1Command = `Set-ExecutionPolicy Bypass -Scope Process -Force; try { [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192 } catch {}; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex`;
+  // Commande universelle PowerShell (PS 2.0 à 7+, compatible certificat HTTPS auto-signé)
+  const universalPs1Command = `Set-ExecutionPolicy Bypass -Scope Process -Force; try { [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192; [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true} } catch {}; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex`;
 
   // Commande Invite de commandes (cmd.exe / GPO / Snapin)
-  const universalCmdCommand = `powershell -Command "[System.Net.ServicePointManager]::SecurityProtocol = 3072; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex"`;
+  const universalCmdCommand = `powershell -Command "[System.Net.ServicePointManager]::SecurityProtocol = 3072; [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex"`;
 
   // Commandes manuelles
   const enrollCommand = `.\\mapt-agent.exe -server "${serverUrl}" -enroll-token "${enrollToken}"`;
