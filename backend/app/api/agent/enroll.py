@@ -227,10 +227,14 @@ if (-not $downloadSuccess) {
     } catch {}
 }
 
-# Méthode B : Invoke-WebRequest
+# Méthode B : Invoke-WebRequest (compatible PS 5.1 et PS 7+ avec certificat auto-signé)
 if (-not $downloadSuccess) {
     try {
-        Invoke-WebRequest -Uri $downloadUrl -OutFile $agentExe -UseBasicParsing -ErrorAction Stop
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            Invoke-WebRequest -Uri $downloadUrl -OutFile $agentExe -SkipCertificateCheck -ErrorAction Stop
+        } else {
+            Invoke-WebRequest -Uri $downloadUrl -OutFile $agentExe -UseBasicParsing -ErrorAction Stop
+        }
         if ((Test-Path $agentExe) -and ((Get-Item $agentExe).Length -gt 1000000)) {
             $downloadSuccess = $true
         }

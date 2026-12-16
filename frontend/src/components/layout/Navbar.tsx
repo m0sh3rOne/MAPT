@@ -43,11 +43,11 @@ export const Navbar: React.FC = () => {
   const serverUrl = `${window.location.protocol}//${customHost}${effectivePort}/api/v1`;
   const baseScriptUrl = `${window.location.protocol}//${customHost}${effectivePort}`;
 
-  // Commande universelle PowerShell (PS 2.0 à 7+, compatible certificat HTTPS auto-signé)
-  const universalPs1Command = `Set-ExecutionPolicy Bypass -Scope Process -Force; try { [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192; [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true} } catch {}; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex`;
+  // Commande universelle PowerShell (PS 2.0/5.1 ET PS 6/7+, compatible certificat HTTPS auto-signé)
+  const universalPs1Command = `Set-ExecutionPolicy Bypass -Scope Process -Force; if ($PSVersionTable.PSVersion.Major -ge 6) { (irm -SkipCertificateCheck '${baseScriptUrl}/scripts/install-agent.ps1') | iex } else { try { [Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192; [Net.ServicePointManager]::ServerCertificateValidationCallback = {$true} } catch {}; (New-Object Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex }`;
 
-  // Commande Invite de commandes (cmd.exe / GPO / Snapin)
-  const universalCmdCommand = `powershell -Command "[System.Net.ServicePointManager]::SecurityProtocol = 3072; [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; (New-Object System.Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex"`;
+  // Commande Invite de commandes (cmd.exe / GPO / Snapin — utilise powershell.exe 5.1)
+  const universalCmdCommand = `powershell -Command "[Net.ServicePointManager]::SecurityProtocol = 3072; [Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; (New-Object Net.WebClient).DownloadString('${baseScriptUrl}/scripts/install-agent.ps1') | iex"`;
 
   // Commandes manuelles
   const enrollCommand = `.\\mapt-agent.exe -server "${serverUrl}" -enroll-token "${enrollToken}"`;
