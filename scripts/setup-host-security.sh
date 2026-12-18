@@ -10,9 +10,15 @@ set -euo pipefail
 MAPT_DIR="${MAPT_DIR:-/opt/MAPT}"
 SSL_DIR="/etc/mapt/ssl"
 
+echo "[*] Configuration des répertoires runtime persistants (/etc/tmpfiles.d/mapt.conf)..."
+cat > /etc/tmpfiles.d/mapt.conf <<EOF
+d /run/mapt-netplan 0755 root root -
+d /run/mapt-updater 0755 root root -
+EOF
+mkdir -p /run/mapt-netplan /run/mapt-updater /var/lib/mapt-updater
+chmod 755 /run/mapt-netplan /run/mapt-updater /var/lib/mapt-updater
+
 echo "[*] Configuration du micro-service isolé mapt-netplan-helper..."
-mkdir -p /run/mapt-netplan
-chmod 755 /run/mapt-netplan
 
 # S'assurer que python3-yaml est disponible sur l'hôte pour netplan_helper.py
 if ! python3 -c "import yaml" 2>/dev/null; then
@@ -29,8 +35,6 @@ Type=simple
 ExecStart=/usr/bin/python3 ${MAPT_DIR}/scripts/netplan_helper.py
 Restart=always
 RestartSec=2
-RuntimeDirectory=mapt-netplan
-RuntimeDirectoryMode=0755
 NoNewPrivileges=no
 PrivateTmp=true
 ProtectHome=true
@@ -45,8 +49,6 @@ systemctl restart mapt-netplan-helper.service
 echo "[+] Service mapt-netplan-helper actif (/run/mapt-netplan/helper.sock)."
 
 echo "[*] Configuration du micro-service isolé mapt-updater..."
-mkdir -p /run/mapt-updater /var/lib/mapt-updater
-chmod 755 /run/mapt-updater /var/lib/mapt-updater
 
 cat > /etc/systemd/system/mapt-updater.service <<EOF
 [Unit]
@@ -60,8 +62,6 @@ ExecStart=/usr/bin/python3 ${MAPT_DIR}/scripts/updater_helper.py
 Restart=always
 RestartSec=2
 KillMode=process
-RuntimeDirectory=mapt-updater
-RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target
