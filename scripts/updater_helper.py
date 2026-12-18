@@ -40,7 +40,7 @@ def run_git(args, timeout=25):
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(
-        ["git", "-C", MAPT_DIR] + args,
+        ["git", "-c", f"safe.directory={MAPT_DIR}", "-C", MAPT_DIR] + args,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -231,9 +231,8 @@ def _run_update_worker(from_commit):
     update_script = os.path.join(MAPT_DIR, "scripts", "update-server-production.sh")
     cmd_str = (
         f"cd '{MAPT_DIR}' && "
-        f"git config --global --add safe.directory '{MAPT_DIR}' && "
-        f"git fetch origin main && "
-        f"git checkout -B main origin/main && "
+        f"git -c safe.directory='{MAPT_DIR}' fetch origin main && "
+        f"git -c safe.directory='{MAPT_DIR}' checkout -B main origin/main && "
         f"bash '{update_script}'"
     )
 
