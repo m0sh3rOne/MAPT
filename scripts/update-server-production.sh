@@ -32,30 +32,32 @@ fi
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 cd "$DIR"
+export HOME="${HOME:-/root}"
+GIT_CMD=(git -c "safe.directory=$DIR")
 
 echo -e "${BLUE}[1/5] 📥 Récupération des dernières mises à jour depuis GitHub...${NC}"
 
 # Vérifier si un dépôt Git existe
 if [ -d ".git" ]; then
     # Sauvegarde des modifications locales éventuelles et nettoyage des assets compilés
-    git stash -u >/dev/null 2>&1 || true
-    git clean -fd frontend/dist >/dev/null 2>&1 || true
+    "${GIT_CMD[@]}" stash -u >/dev/null 2>&1 || true
+    "${GIT_CMD[@]}" clean -fd frontend/dist >/dev/null 2>&1 || true
     
     # Récupération et bascule automatique sur la branche principale (main)
     echo "    Synchronisation avec le dépôt distant GitHub..."
-    git fetch origin
+    "${GIT_CMD[@]}" fetch origin
     
     # Si le dépôt distant utilise 'main', basculer dessus
-    if git show-ref --verify --quiet refs/remotes/origin/main; then
-        git checkout -B main origin/main
-        git pull origin main
+    if "${GIT_CMD[@]}" show-ref --verify --quiet refs/remotes/origin/main; then
+        "${GIT_CMD[@]}" checkout -f -B main origin/main
+        "${GIT_CMD[@]}" pull origin main
     else
-        CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
+        CURRENT_BRANCH=$("${GIT_CMD[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
         echo "    Branche active : $CURRENT_BRANCH"
-        git checkout "$CURRENT_BRANCH"
-        git pull origin "$CURRENT_BRANCH"
+        "${GIT_CMD[@]}" checkout -f "$CURRENT_BRANCH"
+        "${GIT_CMD[@]}" pull origin "$CURRENT_BRANCH"
     fi
-    echo -e "${GREEN}[✓] Dépôt Git mis à jour avec succès (Dernier commit : $(git log -1 --format='%h - %s')).${NC}"
+    echo -e "${GREEN}[✓] Dépôt Git mis à jour avec succès (Dernier commit : $("${GIT_CMD[@]}" log -1 --format='%h - %s')).${NC}"
 else
     echo -e "${YELLOW}[!] Aucun dépôt Git (.git) détecté dans $DIR. Les fichiers locaux existants seront utilisés.${NC}"
 fi

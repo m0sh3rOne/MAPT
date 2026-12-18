@@ -231,6 +231,7 @@ def action_check():
 
 def _run_update_worker(from_commit):
     env = os.environ.copy()
+    env["HOME"] = env.get("HOME") or "/root"
     env["TERM"] = "dumb"
     env["DEBIAN_FRONTEND"] = "noninteractive"
     env["MAPT_IN_UPDATER"] = "1"
