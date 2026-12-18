@@ -17,6 +17,7 @@ import { Users } from './pages/Users/Users';
 import { McpServer } from './pages/McpServer/McpServer';
 import { Profiles } from './pages/Profiles/Profiles';
 import { ServerNetwork } from './pages/Network/ServerNetwork';
+import { SystemUpdate } from './pages/SystemUpdate/SystemUpdate';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -74,6 +75,7 @@ export const App: React.FC = () => {
               <Route path="users" element={<Users />} />
               <Route path="mcp-server" element={<McpServer />} />
               <Route path="server-network" element={<ServerNetwork />} />
+              <Route path="server-update" element={<SystemUpdate />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />

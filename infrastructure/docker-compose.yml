@@ -79,6 +79,7 @@ services:
     volumes:
       - ../agent:/agent:ro
       - /run/mapt-netplan:/run/mapt-netplan
+      - /run/mapt-updater:/run/mapt-updater
 
   wol-relay:
     build:

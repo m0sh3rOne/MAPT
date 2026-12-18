@@ -44,6 +44,38 @@ systemctl enable mapt-netplan-helper.service >/dev/null 2>&1 || true
 systemctl restart mapt-netplan-helper.service
 echo "[+] Service mapt-netplan-helper actif (/run/mapt-netplan/helper.sock)."
 
+echo "[*] Configuration du micro-service isolé mapt-updater..."
+mkdir -p /run/mapt-updater /var/lib/mapt-updater
+chmod 755 /run/mapt-updater /var/lib/mapt-updater
+
+cat > /etc/systemd/system/mapt-updater.service <<EOF
+[Unit]
+Description=MAPT Isolated Self-Updater (Unix Socket)
+After=network.target docker.service
+
+[Service]
+Type=simple
+Environment="MAPT_DIR=${MAPT_DIR}"
+ExecStart=/usr/bin/python3 ${MAPT_DIR}/scripts/updater_helper.py
+Restart=always
+RestartSec=2
+KillMode=process
+RuntimeDirectory=mapt-updater
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable mapt-updater.service >/dev/null 2>&1 || true
+if [ "${MAPT_IN_UPDATER:-0}" != "1" ]; then
+    systemctl restart mapt-updater.service
+    echo "[+] Service mapt-updater actif (/run/mapt-updater/updater.sock)."
+else
+    echo "[+] Unité mapt-updater mise à jour (redémarrage différé car mise à jour en cours)."
+fi
+
 echo "[*] Vérification du certificat TLS HTTPS (${SSL_DIR})..."
 mkdir -p "${SSL_DIR}"
 chmod 755 "${SSL_DIR}"

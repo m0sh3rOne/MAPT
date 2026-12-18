@@ -156,6 +156,32 @@ export const Sidebar: React.FC = () => {
                       </>
                     )}
                   </NavLink>
+
+                  <NavLink
+                    to="/server-update"
+                    className={({ isActive }) =>
+                      `flex items-center space-x-2.5 px-4 py-2 text-[13px] border-l-2 transition-colors ${
+                        isActive
+                          ? 'border-accent bg-surface-alt text-ink font-semibold'
+                          : 'border-transparent text-ink-secondary hover:text-ink hover:bg-surface-alt/60 font-medium'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <Icon
+                          name="system_update_alt"
+                          size={18}
+                          filled={isActive}
+                          className={isActive ? 'text-accent' : 'text-ink-muted'}
+                        />
+                        <span className="flex-1 truncate">Mise à jour</span>
+                        <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 border border-line-strong text-ink-secondary uppercase">
+                          UPD
+                        </span>
+                      </>
+                    )}
+                  </NavLink>
                 </>
               )}
             </div>

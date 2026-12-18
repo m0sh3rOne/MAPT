@@ -10,6 +10,7 @@ from app.api.admin.mcp import router as mcp_router
 from app.api.admin.profiles import router as profiles_router
 from app.api.admin.mirror import router as mirror_router
 from app.api.admin.network import router as network_router
+from app.api.admin.system_update import router as system_update_router
 
 from app.api.agent.enroll import router as agent_enroll_router
 from app.api.agent.jobs import router as agent_jobs_router
@@ -34,6 +35,7 @@ admin_router.include_router(mcp_router)
 admin_router.include_router(profiles_router)
 admin_router.include_router(mirror_router)
 admin_router.include_router(network_router)
+admin_router.include_router(system_update_router)
 api_router.include_router(admin_router)
 
 # Agent routes

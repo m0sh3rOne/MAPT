@@ -641,6 +641,59 @@ export const api = {
   }> => {
     const res = await apiClient.post(`/admin/devices/${deviceId}/upgrade-agent`);
     return res.data;
-  }
+  },
+
+  // Super Admin - Mise à jour du serveur MAPT (GitHub -> update-server-production.sh)
+  checkSystemUpdate: async (): Promise<{
+    ok: boolean;
+    is_git_repo: boolean;
+    branch?: string;
+    remote_url?: string;
+    local?: { hash: string; short_hash: string; subject: string; date: string; author: string } | null;
+    remote?: { hash: string; short_hash: string; subject: string; date: string; author: string } | null;
+    local_agent_version?: string | null;
+    remote_agent_version?: string | null;
+    commits_behind: number;
+    update_available: boolean;
+    pending_commits: Array<{ short_hash: string; subject: string; date: string; author: string }>;
+    remote_error?: string | null;
+    checked_at?: string;
+    updater_state?: {
+      status: 'idle' | 'running' | 'succeeded' | 'failed';
+      started_at?: string | null;
+      finished_at?: string | null;
+      exit_code?: number | null;
+      from_commit?: string | null;
+      new_commit?: string | null;
+      error?: string | null;
+    };
+  }> => {
+    const res = await apiClient.get('/admin/system/update/check');
+    return res.data;
+  },
+  getSystemUpdateStatus: async (): Promise<{
+    ok: boolean;
+    status: 'idle' | 'running' | 'succeeded' | 'failed';
+    started_at?: string | null;
+    finished_at?: string | null;
+    exit_code?: number | null;
+    from_commit?: string | null;
+    new_commit?: string | null;
+    error?: string | null;
+    logs: string;
+  }> => {
+    const res = await apiClient.get('/admin/system/update/status');
+    return res.data;
+  },
+  runSystemUpdate: async (password: string): Promise<{
+    ok: boolean;
+    status: string;
+    started_at?: string;
+    from_commit?: string;
+    message: string;
+  }> => {
+    const res = await apiClient.post('/admin/system/update/run', { password });
+    return res.data;
+  },
 };
 
