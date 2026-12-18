@@ -57,6 +57,7 @@ After=network.target docker.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/environment
 Environment="MAPT_DIR=${MAPT_DIR}"
 ExecStart=/usr/bin/python3 ${MAPT_DIR}/scripts/updater_helper.py
 Restart=always
