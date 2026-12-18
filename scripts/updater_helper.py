@@ -243,7 +243,7 @@ def _run_update_worker(from_commit):
     cmd_str = (
         f"cd '{MAPT_DIR}' && "
         f"(git -c safe.directory='{MAPT_DIR}' fetch origin main || git -c safe.directory='{MAPT_DIR}' -c http.sslVerify=false fetch origin main) && "
-        f"git -c safe.directory='{MAPT_DIR}' checkout -B main origin/main && "
+        f"git -c safe.directory='{MAPT_DIR}' checkout -f -B main origin/main && "
         f"GIT_SSL_NO_VERIFY=true bash '{update_script}'"
     )
 
