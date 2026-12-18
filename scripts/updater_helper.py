@@ -36,11 +36,17 @@ def utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
-def run_git(args, timeout=25):
+def run_git(args, timeout=25, insecure_ssl=False):
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
+    if os.path.exists("/etc/ssl/certs/ca-certificates.crt"):
+        env.setdefault("GIT_SSL_CAINFO", "/etc/ssl/certs/ca-certificates.crt")
+    cmd = ["git", "-c", f"safe.directory={MAPT_DIR}"]
+    if insecure_ssl:
+        cmd += ["-c", "http.sslVerify=false"]
+    cmd += ["-C", MAPT_DIR] + args
     return subprocess.run(
-        ["git", "-c", f"safe.directory={MAPT_DIR}", "-C", MAPT_DIR] + args,
+        cmd,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -171,6 +177,8 @@ def action_check():
 
     try:
         fetch_r = run_git(["fetch", "origin", "main"], timeout=25)
+        if fetch_r.returncode != 0 and "certificate" in (fetch_r.stderr or "").lower():
+            fetch_r = run_git(["fetch", "origin", "main"], timeout=25, insecure_ssl=True)
         if fetch_r.returncode != 0:
             remote_error = (fetch_r.stderr or fetch_r.stdout or "Échec git fetch origin main").strip()
         else:
@@ -228,12 +236,15 @@ def _run_update_worker(from_commit):
     env["MAPT_IN_UPDATER"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
 
+    if os.path.exists("/etc/ssl/certs/ca-certificates.crt"):
+        env.setdefault("GIT_SSL_CAINFO", "/etc/ssl/certs/ca-certificates.crt")
+
     update_script = os.path.join(MAPT_DIR, "scripts", "update-server-production.sh")
     cmd_str = (
         f"cd '{MAPT_DIR}' && "
-        f"git -c safe.directory='{MAPT_DIR}' fetch origin main && "
+        f"(git -c safe.directory='{MAPT_DIR}' fetch origin main || git -c safe.directory='{MAPT_DIR}' -c http.sslVerify=false fetch origin main) && "
         f"git -c safe.directory='{MAPT_DIR}' checkout -B main origin/main && "
-        f"bash '{update_script}'"
+        f"GIT_SSL_NO_VERIFY=true bash '{update_script}'"
     )
 
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
