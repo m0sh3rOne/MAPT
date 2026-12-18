@@ -63,15 +63,19 @@ func launchInCurrentSession(appPath string, args []string, workingDir string) (u
 	return pid, nil
 }
 
-func launchSummary(appPath string, args []string, sessionID uint32, pid uint32) string {
+func launchSummary(appPath string, args []string, sessionID uint32, pid uint32, elevated bool) string {
 	cmdLine := appPath
 	if len(args) > 0 {
 		cmdLine = fmt.Sprintf("%s %s", appPath, strings.Join(args, " "))
 	}
+	privNote := "droits utilisateur standard"
+	if elevated {
+		privNote = "privilèges élevés SYSTEM, sans UAC"
+	}
 	return fmt.Sprintf(
-		"Assistant d'installation lancé avec succès sur le bureau utilisateur (Session %d, PID %d) : %s. "+
+		"Assistant d'installation lancé avec succès sur le bureau utilisateur (Session %d, PID %d, %s) : %s. "+
 			"L'installation doit être poursuivie manuellement par l'utilisateur sur son écran.",
-		sessionID, pid, cmdLine,
+		sessionID, pid, privNote, cmdLine,
 	)
 }
 
@@ -111,12 +115,13 @@ func ExecuteInteractiveProcess(
 		}
 		return &ExecutionResult{
 			ExitCode: 0,
-			Output:   launchSummary(appPath, args, sessionID, pid),
+			Output:   launchSummary(appPath, args, sessionID, pid, runAsAdmin),
 			Duration: time.Since(start),
 		}, nil
 	}
 
 	// Cas 2 : L'agent tourne en tant que Service Windows (Session 0)
+	// Vérifier qu'une session utilisateur interactive est bien active sur le poste
 	var userTokenHandle windows.Handle
 	rWTS, _, errWTS := procWTSQueryUserToken.Call(uintptr(sessionID), uintptr(unsafe.Pointer(&userTokenHandle)))
 	if rWTS == 0 || userTokenHandle == 0 {
@@ -128,20 +133,56 @@ func ExecuteInteractiveProcess(
 	}
 	defer windows.CloseHandle(userTokenHandle)
 
-	// Dupliquer le token utilisateur en TokenPrimary
 	var primaryToken windows.Token
-	rDup, _, _ := procDuplicateTokenEx.Call(
-		uintptr(userTokenHandle),
-		uintptr(windows.TOKEN_ALL_ACCESS),
-		0,
-		uintptr(windows.SecurityIdentification),
-		uintptr(windows.TokenPrimary),
-		uintptr(unsafe.Pointer(&primaryToken)),
-	)
-	if rDup == 0 || primaryToken == 0 {
-		primaryToken = windows.Token(userTokenHandle)
-	} else {
-		defer primaryToken.Close()
+	elevatedLaunched := false
+
+	if runAsAdmin {
+		// Mode élevé sans UAC : dupliquer le jeton SYSTEM du service et l'attacher à la session graphique active
+		var selfToken windows.Token
+		if errOpen := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ALL_ACCESS, &selfToken); errOpen == nil {
+			defer selfToken.Close()
+			var sysDup windows.Token
+			rDupSys, _, _ := procDuplicateTokenEx.Call(
+				uintptr(selfToken),
+				uintptr(windows.TOKEN_ALL_ACCESS),
+				0,
+				uintptr(windows.SecurityImpersonation),
+				uintptr(windows.TokenPrimary),
+				uintptr(unsafe.Pointer(&sysDup)),
+			)
+			if rDupSys != 0 && sysDup != 0 {
+				sessCopy := sessionID
+				if errSetSess := windows.SetTokenInformation(
+					sysDup,
+					windows.TokenSessionId,
+					(*byte)(unsafe.Pointer(&sessCopy)),
+					uint32(unsafe.Sizeof(sessCopy)),
+				); errSetSess == nil {
+					primaryToken = sysDup
+					defer primaryToken.Close()
+					elevatedLaunched = true
+				} else {
+					_ = sysDup.Close()
+				}
+			}
+		}
+	}
+
+	if primaryToken == 0 {
+		// Mode utilisateur standard (ou repli si l'élévation du jeton SYSTEM a échoué)
+		rDup, _, _ := procDuplicateTokenEx.Call(
+			uintptr(userTokenHandle),
+			uintptr(windows.TOKEN_ALL_ACCESS),
+			0,
+			uintptr(windows.SecurityIdentification),
+			uintptr(windows.TokenPrimary),
+			uintptr(unsafe.Pointer(&primaryToken)),
+		)
+		if rDup == 0 || primaryToken == 0 {
+			primaryToken = windows.Token(userTokenHandle)
+		} else {
+			defer primaryToken.Close()
+		}
 	}
 
 	// Préparer l'environnement utilisateur
@@ -236,7 +277,7 @@ func ExecuteInteractiveProcess(
 
 	return &ExecutionResult{
 		ExitCode: 0,
-		Output:   launchSummary(appPath, args, sessionID, pi.ProcessId),
+		Output:   launchSummary(appPath, args, sessionID, pi.ProcessId, elevatedLaunched),
 		Duration: time.Since(start),
 	}, nil
 }
