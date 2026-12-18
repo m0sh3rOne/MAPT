@@ -194,7 +194,13 @@ class AgentService:
             raise HTTPException(status_code=403, detail="Agent désactivé administrativement.")
         return device
 
-    async def process_heartbeat(self, device: Device, heartbeat_in: AgentHeartbeatRequest, ip_address: Optional[str] = None) -> AgentHeartbeatResponse:
+    async def process_heartbeat(
+        self,
+        device: Device,
+        heartbeat_in: AgentHeartbeatRequest,
+        ip_address: Optional[str] = None,
+        fallback_origin: Optional[str] = None,
+    ) -> AgentHeartbeatResponse:
         await self.device_repo.update_last_seen(
             device_id=device.id,
             ip_address=ip_address or heartbeat_in.ip_address,
@@ -246,6 +252,19 @@ class AgentService:
 
         if updated_device:
             await self.device_repo.update(device)
+
+        # Auto-mise à jour automatique de l'agent si sa version diffère de celle du serveur
+        try:
+            from app.services.agent_upgrade import maybe_schedule_auto_upgrade
+            await maybe_schedule_auto_upgrade(
+                db=self.db,
+                device=device,
+                reported_version=heartbeat_in.agent_version,
+                fallback_origin=fallback_origin,
+            )
+        except Exception as exc:
+            from app.core.logging import logger
+            logger.warning(f"[Auto-Upgrade] Erreur non bloquante pour {device.hostname}: {exc}")
 
         return AgentHeartbeatResponse(
             acknowledged=True,

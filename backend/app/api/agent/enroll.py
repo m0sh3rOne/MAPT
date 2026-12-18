@@ -45,7 +45,10 @@ async def heartbeat(
         real_ip = client_ip
     else:
         real_ip = reported_ip or client_ip
-    return await service.process_heartbeat(device, heartbeat_in, ip_address=real_ip)
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = request.headers.get("host") or (request.url.netloc if request.url else "")
+    fallback_origin = f"{proto}://{host}" if host else None
+    return await service.process_heartbeat(device, heartbeat_in, ip_address=real_ip, fallback_origin=fallback_origin)
 
 
 @router.get("/check-uuid")

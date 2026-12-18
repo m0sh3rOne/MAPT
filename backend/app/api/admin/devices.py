@@ -39,21 +39,15 @@ async def list_devices(
     return await service.get_all_devices()
 
 
+from app.services.agent_upgrade import (
+    build_agent_self_update_ps,
+    get_server_agent_sha256,
+    read_server_agent_version,
+)
+
+
 def _read_server_agent_version() -> str:
-    import os
-    for p in (
-        "/agent/internal/config/version.txt",
-        os.path.join(os.path.dirname(__file__), "../../../../agent/internal/config/version.txt"),
-    ):
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    v = f.read().strip()
-                    if v:
-                        return v
-            except Exception:
-                pass
-    return "1.1.0"
+    return read_server_agent_version()
 
 
 @router.get("/agent-version")
@@ -78,97 +72,12 @@ async def upgrade_device_agent(
     dev_service = DeviceService(db)
     device = await dev_service.get_device_by_id(device_id)
     target_version = _read_server_agent_version()
+    expected_sha256 = get_server_agent_sha256()
 
-    import hashlib, os
-    expected_sha256 = ""
-    for bin_path in ("/agent/mapt-agent.exe", os.path.join(os.path.dirname(__file__), "../../../../agent/mapt-agent.exe")):
-        if os.path.isfile(bin_path):
-            h = hashlib.sha256()
-            with open(bin_path, "rb") as bf:
-                for chunk in iter(lambda: bf.read(65536), b""):
-                    h.update(chunk)
-            expected_sha256 = h.hexdigest().lower()
-            break
-
-    origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
-    fallback_url = f"{origin}/api/v1/agent/download/windows"
-
-    self_update_ps = f'''$ErrorActionPreference = "Stop"
-Write-Host "Updating local MAPT agent binary to v{target_version}..."
-
-try {{ [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192 }} catch {{}}
-try {{ [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }} }} catch {{}}
-
-$expectedSha256 = "{expected_sha256}"
-$serverUrl = ""
-foreach ($cfgPath in @("C:\\ProgramData\\MAPT\\mapt-agent-config.json", "C:\\Program Files\\MAPT\\mapt-agent-config.json")) {{
-    if (Test-Path $cfgPath) {{
-        try {{
-            $agentCfg = Get-Content -Path $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($agentCfg.server_url) {{
-                $serverUrl = $agentCfg.server_url.TrimEnd('/')
-                break
-            }}
-        }} catch {{}}
-    }}
-}}
-
-$candidateUrls = @()
-if ($serverUrl) {{
-    $candidateUrls += "$serverUrl/agent/download/windows"
-}}
-$candidateUrls += "{fallback_url}"
-$candidateUrls = $candidateUrls | Select-Object -Unique
-
-$tempAgent = "C:\\ProgramData\\MAPT\\mapt-agent-update.exe"
-New-Item -ItemType Directory -Force -Path "C:\\ProgramData\\MAPT" | Out-Null
-Remove-Item -Path $tempAgent -Force -ErrorAction SilentlyContinue
-
-$downloaded = $false
-$lastError = ""
-foreach ($url in $candidateUrls) {{
-    try {{
-        Write-Host "Downloading agent from $url ..."
-        Invoke-WebRequest -Uri $url -OutFile $tempAgent -UseBasicParsing -TimeoutSec 30
-        if ((Test-Path $tempAgent) -and ((Get-Item $tempAgent).Length -gt 1000000)) {{
-            if ($expectedSha256) {{
-                $actualHash = (Get-FileHash -Path $tempAgent -Algorithm SHA256).Hash.ToLower()
-                if ($actualHash -ne $expectedSha256) {{
-                    Remove-Item -Path $tempAgent -Force -ErrorAction SilentlyContinue
-                    throw "SHA-256 mismatch (expected $expectedSha256, got $actualHash)"
-                }}
-                Write-Host "SHA-256 verified: $actualHash"
-            }}
-            $downloaded = $true
-            break
-        }}
-    }} catch {{
-        $lastError = $_.Exception.Message
-        Write-Host "Attempt failed ($url): $lastError"
-    }}
-}}
-
-if ($downloaded) {{
-    $size = (Get-Item $tempAgent).Length
-    Write-Host "Downloaded update successfully ($size bytes)."
-    $updateScript = "C:\\ProgramData\\MAPT\\apply_update.bat"
-    $batContent = @"
-@echo off
-timeout /t 2 /nobreak >nul
-net stop mapt-agent >nul 2>&1
-copy /Y "$tempAgent" "C:\\Program Files\\MAPT\\mapt-agent.exe" >nul
-del "$tempAgent" >nul 2>&1
-net start mapt-agent >nul 2>&1
-"@
-    Set-Content -Path $updateScript -Value $batContent -Encoding ASCII
-    Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$updateScript`"" -WindowStyle Hidden
-    Write-Host "Update to v{target_version} scheduled via batch wrapper."
-    exit 0
-}} else {{
-    Write-Error "Failed to download update from all candidate URLs. Last error: $lastError"
-    exit 1
-}}
-'''
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = request.headers.get("host") or request.url.netloc
+    fallback_url = f"{proto}://{host}/api/v1/agent/download/windows"
+    self_update_ps = build_agent_self_update_ps(target_version, expected_sha256, fallback_url)
 
     dep_service = DeploymentService(db)
     dep = await dep_service.create_deployment(
